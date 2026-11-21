@@ -1,6 +1,6 @@
 # Presentation Layout Template Catalogue
 
-**Total templates: 64** (44 from the original archetype library, 20 added to close the gaps in it).
+**Total templates: 76** (44 from the original archetype library, 32 added to close the gaps in it).
 
 | ID | Template | Family | Use it when | Content pattern |
 | --- | --- | --- | --- | --- |
@@ -68,6 +68,18 @@
 | `L62` | **Key Takeaways** | Emphasis | Land the message with a short, memorable list. | 3-6 takeaway items |
 | `L63` | **Contact / Directory Grid** | People / organization | Give the audience the right contacts. | 4-6 people with role and contact |
 | `L64` | **Icon Benefit Strip** | Product / marketing | Present a short list of benefits with visual rhythm. | 3-4 benefits with heading and body |
+| `L65` | **Executive Summary** | Narrative / persuasion | Give a busy reader the whole story on one slide: the answer, the proof and the ask. | one-sentence conclusion + 2-4 headline numbers + a recommendation |
+| `L66` | **Venn / Overlap** | Frameworks | Show how two or three ideas, audiences or capabilities overlap, and what the overlap means. | 2-3 circles with labels + the intersection |
+| `L67` | **Line / Trend Chart** | Data / evidence | Show how one measure changes over time and state the takeaway. | 4-12 time points + one insight sentence |
+| `L68` | **Action Plan / Next Steps** | Planning | Close a section or deck with who does what by when, and how each item is going. | 3-6 actions with owner, due date and status |
+| `L69` | **Claim + Proof Chart** | Data / evidence | Lead with the conclusion and prove it with one chart. | claim + 2-3 support lines + bar or line series |
+| `L70` | **Grouped Comparison Bars** | Data / evidence | Compare two or three series across the same categories (plan vs actual, us vs them). | categories + 2-3 named series of values |
+| `L71` | **Combo Chart** | Data / evidence | Show volume as bars and a rate or mix as a line on the same categories. | categories + bar series + line series + insight |
+| `L72` | **KPI Sparkline Strip** | Data / evidence | Report three or four KPIs with a short history under each number. | 3-4 metrics with value, delta and a sparkline |
+| `L73` | **Horizontal Ranking Bars** | Data / evidence | Rank categories whose labels are too long for a vertical bar chart. | 4-7 labelled values + insight |
+| `L74` | **Bullet / Target Chart** | Data / evidence | Show actual against a target for a set of measures. | 3-5 measures with actual, target and range |
+| `L75` | **Slope / Before-After** | Data / evidence | Show how several items moved between two periods. | 4-8 items with a start value and an end value |
+| `L76` | **Doughnut + Callouts** | Data / evidence | Show how a whole splits into three to five parts, with the takeaway beside it. | 3-5 labelled segments + total + insight |
 
 ## Additions and why they were added
 
@@ -91,3 +103,15 @@
 - **`L62` Key Takeaways** - Gap: the catalogue could end a section but had no explicit 'takeaways' archetype.
 - **`L63` Contact / Directory Grid** - Gap: L13 shows bios; a contact directory is a different job.
 - **`L64` Icon Benefit Strip** - Gap: L03 uses cards; a lighter, more visual benefits row was missing.
+- **`L65` Executive Summary** - Design review: every decision deck needs an answer-first summary. L02 (bullets) and L62 (takeaways) cannot carry a conclusion, its evidence and the ask together.
+- **`L66` Venn / Overlap** - Design review: the framework set had matrices, pyramids and cycles but no set-overlap diagram.
+- **`L67` Line / Trend Chart** - Design review: the only time-series visual was a bar chart; a line chart is the standard for trends and needs axis values to be honest.
+- **`L68` Action Plan / Next Steps** - Design review: L14 only closes with a sentence and L60 (RACI) shows roles, not dated actions. Decks that ask for a decision need an owner-and-date list.
+- **`L69` Claim + Proof Chart** - The consulting default: a claim beside one chart. L18 buries the claim in a sidebar.
+- **`L70` Grouped Comparison Bars** - L08 is text-only contrast; grouped bars are the standard plan-versus-actual visual.
+- **`L71` Combo Chart** - Ops slides almost always pair a count with a rate; the catalogue had neither together.
+- **`L72` KPI Sparkline Strip** - L05 and L31 show numbers with no history; a sparkline is the missing pulse.
+- **`L73` Horizontal Ranking Bars** - L18's vertical bars clip long region or product names.
+- **`L74` Bullet / Target Chart** - L53 is a progress bar; a bullet chart is actual versus a named target.
+- **`L75` Slope / Before-After** - A multi-series line is noisy for two periods; a slope chart is the clearer cut.
+- **`L76` Doughnut + Callouts** - L56 is a stacked bar; a doughnut is the usual share-of-whole for 3-5 parts.
