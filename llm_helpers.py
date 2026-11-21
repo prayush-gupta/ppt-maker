@@ -275,8 +275,27 @@ _OUTLINE_LINE = re.compile(
 )
 
 
-def outline_titles_from_conversation(messages):
-    """Return the slide titles of the most recent numbered outline in the assistant turns."""
+_JOB_SPLIT = re.compile(
+    r"\s+[\u2013\u2014-]\s+(?:job|purpose|layout)\s*:\s*",
+    re.I,
+)
+
+
+def _split_outline_title(raw_title: str):
+    """Return (working_title, job) from an outline line."""
+    cleaned = raw_title.replace("**", "").replace("__", "").strip()
+    cleaned = re.sub(r"^slide\s*\d+\s*[:.\-\u2013]\s*", "", cleaned, flags=re.I)
+    parts = _JOB_SPLIT.split(cleaned, maxsplit=1)
+    if len(parts) == 2:
+        title = parts[0].strip(" *_\"'")
+        purpose = parts[1].strip(" *_\"'")
+        return title, purpose
+    title = re.split(r"\s+[\u2013\u2014-]\s+|:\s", cleaned, maxsplit=1)[0]
+    return title.strip(" *_\"'"), ""
+
+
+def outline_entries_from_conversation(messages):
+    """Most recent numbered outline as [{'title', 'purpose'}, ...] in order."""
     for m in reversed(messages or []):
         if not (isinstance(m, dict) and m.get("role") == "assistant" and m.get("content")):
             continue
@@ -284,21 +303,29 @@ def outline_titles_from_conversation(messages):
         for line in str(m["content"]).splitlines():
             hit = _OUTLINE_LINE.match(line)
             if hit:
-                raw_title = re.sub(r"^slide\s*\d+\s*[:.\-\u2013]\s*", "", hit.group(2), flags=re.I)
-                title = re.split(r"\s+[\u2013\u2014-]\s+|:\s", raw_title.replace("**", "").replace("__", ""), maxsplit=1)[0]
-                found.setdefault(int(hit.group(1)), title.strip(" *_\"'"))
+                title, purpose = _split_outline_title(hit.group(2))
+                found.setdefault(int(hit.group(1)), {"title": title, "purpose": purpose})
         if len(found) >= 2:
             return [found[k] for k in sorted(found)]
     return []
 
 
-def _single_slide(ollama, model, transcript, number, total, title):
+def outline_titles_from_conversation(messages):
+    """Return the slide titles of the most recent numbered outline in the assistant turns."""
+    return [entry["title"] for entry in outline_entries_from_conversation(messages) if entry.get("title")]
+
+
+def _single_slide(ollama, model, transcript, number, total, title, purpose=""):
     """Generate one slide on its own (used to fill gaps when the model returned too few slides)."""
+    job = f" Slide job: {purpose}." if purpose else ""
     msgs = [
         {"role": "system", "content": (
-            "You write one slide of a presentation. Return one JSON object only: "
-            '{"title": "...", "content": ["bullet", "bullet", "bullet"]} with 3-6 concise bullets '
-            "(about 18 words max each), no bullet characters.\n\nConversation Transcript:\n---\n"
+            "You write one slide of a professional presentation. Return one JSON object only: "
+            '{"title": "...", "content": ["line", "line", "line"]} with 3-6 concise lines '
+            "(about 18 words max each), no bullet characters. The title states the conclusion. "
+            "If the job is metrics, put figures on the lines. If it is next steps, include "
+            "owner and date. If it is a comparison, name both sides."
+            f"{job}\n\nConversation Transcript:\n---\n"
             f"{transcript}\n---")},
         {"role": "user", "content": f"Write slide {number} of {total}, titled: {title}"},
     ]
@@ -315,7 +342,7 @@ def _single_slide(ollama, model, transcript, number, total, title):
     return (title, str(content).strip())
 
 
-def slides_from_conversation(ollama, messages, model=DEFAULT_OLLAMA_MODEL, max_slides=25, expected_titles=None):
+def slides_from_conversation(ollama, messages, model=DEFAULT_OLLAMA_MODEL, max_slides=25, expected_titles=None, expected_purposes=None):
     """Generate aligned (title, content) slide tuples, with robust JSON retries.
 
     When ``expected_titles`` (the approved outline) is given, exactly that many slides are
@@ -323,6 +350,7 @@ def slides_from_conversation(ollama, messages, model=DEFAULT_OLLAMA_MODEL, max_s
     """
     transcript = transcript_text(messages)
     expected_titles = list(expected_titles or [])[:max_slides]
+    expected_purposes = list(expected_purposes or [])[:max_slides]
     if expected_titles:
         max_slides = len(expected_titles)
         count_rule = (f'- "slides" MUST contain EXACTLY {max_slides} slide objects, one per outline item, in this order:\n'
@@ -332,19 +360,29 @@ def slides_from_conversation(ollama, messages, model=DEFAULT_OLLAMA_MODEL, max_s
         count_rule = f'- "slides" must be an array containing between 1 and {max_slides} slide objects (one per outline item).'
     prompt = f"""
 You are a professional presentation content writer. Read the transcript and produce the final
-slides for the deck in the approved outline's order. Return one valid JSON object only.
+slides for the deck in the approved outline's order. Write for specialised layouts, not a
+stack of identical bullet slides. Return one valid JSON object only.
 Do not include markdown fences, explanations, analysis, or <think> text in the final answer.
 
 Required schema:
-{{"slides": [{{"title": "Short slide title", "content": ["Bullet 1", "Bullet 2", "Bullet 3"]}}]}}
+{{"slides": [{{"title": "Conclusion-first headline", "purpose": "exec summary", "content": ["Line 1", "Line 2", "Line 3"]}}]}}
 
 Rules:
 - Return a JSON object with a top-level key named "slides".
 {count_rule}
-- Each slide object must have a non-empty string "title" and a "content" array of 3 to 6 concise strings.
-- Titles should be max 8 words. Each bullet should be around 18 words or fewer.
-- Do not include slide numbers or bullet characters in strings.
-- Keep the same order and story as the approved outline; avoid repeating information.
+- Each slide object must have a non-empty string "title", an optional "purpose" (the slide job),
+  and a "content" array of 3 to 6 concise strings.
+- Titles: max 8 words, state the takeaway (not the topic).
+- Each line: around 18 words or fewer, parallel grammar, no bullet characters or slide numbers.
+- Shape the lines for the slide job:
+  opening -> promise + audience + occasion
+  exec summary -> one-sentence answer, then 2-4 proof points, then the ask
+  evidence / metrics -> named figures with units and a comparison (YoY, vs plan)
+  comparison -> named options with a crisp contrast
+  process -> numbered action then result
+  next steps -> action, owner, date
+  close -> the decision and how to follow up
+- Keep the approved outline order. Do not repeat facts across slides. Do not invent numbers.
 
 Conversation Transcript:
 ---
@@ -409,7 +447,8 @@ If a detail is uncertain, write a concise bullet rather than adding commentary.
                 # model returned too few slides -> fill the rest one at a time from the outline
                 for n in range(len(slides) + 1, len(expected_titles) + 1):
                     try:
-                        one = _single_slide(ollama, model, transcript, n, len(expected_titles), expected_titles[n - 1])
+                        purpose = expected_purposes[n - 1] if n - 1 < len(expected_purposes) else ""
+                        one = _single_slide(ollama, model, transcript, n, len(expected_titles), expected_titles[n - 1], purpose)
                         if not one[1].strip():
                             raise ValueError("single-slide response had empty content")
                         slides.append((expected_titles[n - 1], one[1]))
@@ -434,7 +473,8 @@ If a detail is uncertain, write a concise bullet rather than adding commentary.
         recovered = []
         for n, title in enumerate(expected_titles, 1):
             try:
-                one = _single_slide(ollama, model, transcript, n, len(expected_titles), title)
+                purpose = expected_purposes[n - 1] if n - 1 < len(expected_purposes) else ""
+                one = _single_slide(ollama, model, transcript, n, len(expected_titles), title, purpose)
                 content = one[1].strip()
                 if not content:
                     raise ValueError("single-slide response had empty content")

@@ -651,6 +651,140 @@ KINDS: Dict[str, Dict[str, Any]] = {
         item_key="actions", min_items=3, max_items=6,
     ),
 
+    # --- chart layouts (L69+) -----------------------------------------------------
+    "claim_chart": _k(
+        {"title": HEAD, "claim": "string - the conclusion the chart proves, max 22 words",
+         "bullets": "array of 2-3 strings, each max 14 words",
+         "chart_type": "string - bar or line",
+         "series": "array of 4-6 objects, each: {\"label\": string 1-8 chars, \"value\": number}",
+         "unit": "string - unit after values, 0-6 chars (optional)",
+         "source": "string - source and period (optional)"},
+        ["title", "claim", "series"],
+        {"title": "The change is compounding",
+         "claim": "Usage recovered in two quarters and is now above the pre-incident run rate.",
+         "bullets": ["The dip is explained by the April outage", "Organic growth resumed in June"],
+         "chart_type": "bar",
+         "series": [{"label": "Jan", "value": 42}, {"label": "Mar", "value": 28},
+                    {"label": "May", "value": 36}, {"label": "Jul", "value": 51},
+                    {"label": "Sep", "value": 58}, {"label": "Nov", "value": 64}],
+         "unit": "k",
+         "source": "Product analytics, last 12 months."},
+        item_key="series", min_items=4, max_items=6,
+    ),
+    "grouped_bar": _k(
+        {"title": HEAD, "insight": "string - the takeaway, max 18 words",
+         "categories": "array of 3-6 short category labels",
+         "series": "array of 2-3 objects, each: {\"name\": string 1-4 words, \"values\": array of numbers, one per category}",
+         "unit": "string - unit after values (optional)",
+         "source": "string - source (optional)"},
+        ["title", "insight", "categories", "series"],
+        {"title": "Plan versus actual",
+         "insight": "Three regions beat plan; APAC is the only miss, and it is small.",
+         "categories": ["NA", "EU", "APAC", "LATAM"],
+         "series": [{"name": "Plan", "values": [12.0, 9.4, 7.1, 3.2]},
+                    {"name": "Actual", "values": [13.1, 10.0, 6.6, 3.8]}],
+         "unit": "m",
+         "source": "Finance close, FY26 Q3."},
+        item_key="series", min_items=2, max_items=3,
+    ),
+    "combo_chart": _k(
+        {"title": HEAD, "insight": "string - the takeaway, max 18 words",
+         "categories": "array of 4-8 period labels",
+         "bars": "object: {\"name\": string, \"values\": array of numbers, one per category}",
+         "line": "object: {\"name\": string, \"values\": array of numbers, one per category}",
+         "bar_unit": "string - unit for bars (optional)",
+         "line_unit": "string - unit for the line (optional)",
+         "source": "string - source (optional)"},
+        ["title", "insight", "categories", "bars", "line"],
+        {"title": "Volume is up; conversion is not",
+         "insight": "Traffic recovered, but conversion has not returned to the Q1 rate.",
+         "categories": ["Q1", "Q2", "Q3", "Q4", "Q5", "Q6"],
+         "bars": {"name": "Visits", "values": [2.1, 1.6, 1.9, 2.4, 2.8, 3.1]},
+         "line": {"name": "Conversion", "values": [4.2, 3.1, 3.0, 3.4, 3.3, 3.2]},
+         "bar_unit": "m", "line_unit": "%",
+         "source": "Web analytics, trailing six quarters."},
+    ),
+    "sparkline_kpis": _k(
+        {"title": HEAD, "intro": SUB,
+         "items": "array of 3-4 objects, each: {\"label\": string 2-5 words, \"value\": string 2-8 chars, \"delta\": string 2-8 chars, \"spark\": array of 6-12 numbers}"},
+        ["title", "items"],
+        {"title": "The operating pulse",
+         "intro": "Four measures, each with the last twelve weeks of history.",
+         "items": [
+             {"label": "Weekly active", "value": "184k", "delta": "+9%",
+              "spark": [140, 142, 138, 150, 155, 148, 160, 166, 170, 168, 176, 184]},
+             {"label": "Gross margin", "value": "61%", "delta": "+1.2pp",
+              "spark": [58, 58, 59, 59, 60, 59, 60, 60, 61, 60, 61, 61]},
+             {"label": "NPS", "value": "42", "delta": "-3",
+              "spark": [48, 47, 46, 45, 44, 46, 45, 44, 43, 44, 43, 42]},
+             {"label": "Time to close", "value": "11d", "delta": "-2d",
+              "spark": [16, 16, 15, 15, 14, 14, 13, 13, 12, 12, 11, 11]}]},
+        item_key="items", min_items=3, max_items=4,
+    ),
+    "hbar": _k(
+        {"title": HEAD, "insight": "string - the takeaway, max 18 words",
+         "series": "array of 4-7 objects, each: {\"label\": string 2-6 words, \"value\": number}",
+         "unit": "string - unit (optional)",
+         "source": "string - source (optional)"},
+        ["title", "insight", "series"],
+        {"title": "Where the pipeline sits",
+         "insight": "Enterprise still dominates; mid-market is the fastest growing slice.",
+         "series": [{"label": "Enterprise", "value": 48}, {"label": "Mid-market", "value": 27},
+                    {"label": "Public sector", "value": 14}, {"label": "SMB", "value": 8},
+                    {"label": "Other", "value": 3}],
+         "unit": "%",
+         "source": "CRM snapshot, this quarter."},
+        item_key="series", min_items=4, max_items=7,
+    ),
+    "bullet_chart": _k(
+        {"title": HEAD, "intro": SUB,
+         "items": "array of 3-5 objects, each: {\"label\": string 2-6 words, \"actual\": number, \"target\": number, \"max\": number}",
+         "unit": "string - unit (optional)"},
+        ["title", "items"],
+        {"title": "Actual against target",
+         "intro": "Bars show actual; the tick is the target for the period.",
+         "items": [{"label": "New ARR", "actual": 8.4, "target": 9.0, "max": 12},
+                   {"label": "NPS", "actual": 42, "target": 45, "max": 60},
+                   {"label": "Gross margin", "actual": 61, "target": 60, "max": 70},
+                   {"label": "Uptime", "actual": 99.7, "target": 99.9, "max": 100}],
+         "unit": ""},
+        item_key="items", min_items=3, max_items=5,
+    ),
+    "slope_chart": _k(
+        {"title": HEAD, "insight": "string - the takeaway, max 18 words",
+         "start_label": "string - the left period, 1-8 chars",
+         "end_label": "string - the right period, 1-8 chars",
+         "items": "array of 4-8 objects, each: {\"label\": string 1-4 words, \"start\": number, \"end\": number}",
+         "unit": "string - unit (optional)",
+         "source": "string - source (optional)"},
+        ["title", "insight", "start_label", "end_label", "items"],
+        {"title": "Who gained share",
+         "insight": "Two products took share; the rest of the line is flat or down.",
+         "start_label": "FY25", "end_label": "FY26",
+         "items": [{"label": "Platform", "start": 22, "end": 31},
+                   {"label": "Analytics", "start": 18, "end": 24},
+                   {"label": "Services", "start": 27, "end": 22},
+                   {"label": "Hardware", "start": 21, "end": 15},
+                   {"label": "Other", "start": 12, "end": 8}],
+         "unit": "%",
+         "source": "Revenue mix, last two full years."},
+        item_key="items", min_items=4, max_items=8,
+    ),
+    "doughnut": _k(
+        {"title": HEAD, "insight": "string - the takeaway, max 18 words",
+         "total": "string - the whole, 2-10 chars",
+         "segments": "array of 3-5 objects, each: {\"label\": string 2-6 words, \"value\": number}",
+         "source": "string - source (optional)"},
+        ["title", "insight", "total", "segments"],
+        {"title": "Where the budget sits",
+         "insight": "Engineering is still the largest slice; go-to-market is the one that grew.",
+         "total": "$48m",
+         "segments": [{"label": "Engineering", "value": 42}, {"label": "Go-to-market", "value": 28},
+                      {"label": "Customer success", "value": 16}, {"label": "G&A", "value": 14}],
+         "source": "Approved FY27 opex."},
+        item_key="segments", min_items=3, max_items=5,
+    ),
+
     # --- people / systems ---------------------------------------------------------
     "personas": _k(
         {"title": HEAD, "intro": SUB,
@@ -1226,6 +1360,46 @@ TEMPLATES: List[Template] = [
              "Table of actions with owner and due columns and a text-labelled status pill (never colour alone).",
              "medium", added="Design review: L14 only closes with a sentence and L60 (RACI) shows roles, not dated "
                              "actions. Decks that ask for a decision need an owner-and-date list."),
+    Template("L69", "Claim + Proof Chart", "Data / evidence", "claim_chart",
+             "Lead with the conclusion and prove it with one chart.",
+             "claim + 2-3 support lines + bar or line series",
+             "Left: conclusion and support. Right: one labelled chart with a zero baseline.",
+             "medium", added="The consulting default: a claim beside one chart. L18 buries the claim in a sidebar."),
+    Template("L70", "Grouped Comparison Bars", "Data / evidence", "grouped_bar",
+             "Compare two or three series across the same categories (plan vs actual, us vs them).",
+             "categories + 2-3 named series of values",
+             "Clustered bars, a legend, axis values and one insight line.",
+             "medium", added="L08 is text-only contrast; grouped bars are the standard plan-versus-actual visual."),
+    Template("L71", "Combo Chart", "Data / evidence", "combo_chart",
+             "Show volume as bars and a rate or mix as a line on the same categories.",
+             "categories + bar series + line series + insight",
+             "Clustered or single bars with an overlaid line, dual units in the legend, insight panel.",
+             "medium", added="Ops slides almost always pair a count with a rate; the catalogue had neither together."),
+    Template("L72", "KPI Sparkline Strip", "Data / evidence", "sparkline_kpis",
+             "Report three or four KPIs with a short history under each number.",
+             "3-4 metrics with value, delta and a sparkline",
+             "Row of KPI cards: figure, change, and a 6-12 point sparkline.",
+             "low", added="L05 and L31 show numbers with no history; a sparkline is the missing pulse."),
+    Template("L73", "Horizontal Ranking Bars", "Data / evidence", "hbar",
+             "Rank categories whose labels are too long for a vertical bar chart.",
+             "4-7 labelled values + insight",
+             "Horizontal bars with value labels at the end of each bar.",
+             "low", added="L18's vertical bars clip long region or product names."),
+    Template("L74", "Bullet / Target Chart", "Data / evidence", "bullet_chart",
+             "Show actual against a target for a set of measures.",
+             "3-5 measures with actual, target and range",
+             "One bullet bar per measure: range track, actual fill, target tick, text values.",
+             "medium", added="L53 is a progress bar; a bullet chart is actual versus a named target."),
+    Template("L75", "Slope / Before-After", "Data / evidence", "slope_chart",
+             "Show how several items moved between two periods.",
+             "4-8 items with a start value and an end value",
+             "Two labelled columns with slope lines; rising items in accent, falling in muted.",
+             "low", added="A multi-series line is noisy for two periods; a slope chart is the clearer cut."),
+    Template("L76", "Doughnut + Callouts", "Data / evidence", "doughnut",
+             "Show how a whole splits into three to five parts, with the takeaway beside it.",
+             "3-5 labelled segments + total + insight",
+             "Doughnut with a total in the hole, a legend of labelled values, insight panel.",
+             "low", added="L56 is a stacked bar; a doughnut is the usual share-of-whole for 3-5 parts."),
 ]
 
 ADDED_LAYOUTS = [t for t in TEMPLATES if t.added]
@@ -1292,6 +1466,40 @@ def catalogue_for_llm() -> List[Dict[str, Any]]:
             "density": t.density,
         })
     return out
+
+
+def layout_families() -> List[str]:
+    """Unique family names in catalogue order (for the gallery filter)."""
+    seen: List[str] = []
+    for t in TEMPLATES:
+        if t.family not in seen:
+            seen.append(t.family)
+    return seen
+
+
+def templates_in_family(family: str) -> List[Template]:
+    if not family or family in ("All families", "All"):
+        return list(TEMPLATES)
+    return [t for t in TEMPLATES if t.family == family]
+
+
+def catalogue_grouped_text() -> str:
+    """Family-grouped catalogue string for the layout-recommendation prompt."""
+    blocks: List[str] = []
+    current = None
+    lines: List[str] = []
+    for t in TEMPLATES:
+        if t.family != current:
+            if lines:
+                blocks.append("\n".join(lines))
+            current = t.family
+            lines = [f"[{t.family}]"]
+        lines.append(
+            f"{t.id} {t.name} ({t.density}) — {t.best_for} | fields: {t.content_pattern}"
+        )
+    if lines:
+        blocks.append("\n".join(lines))
+    return "\n\n".join(blocks)
 
 
 def catalogue_markdown() -> str:

@@ -26,9 +26,10 @@ from openai import OpenAI
 warnings.filterwarnings("ignore")
 
 # Import relevant functions
-from prompts import deck_outline_prompt
+from prompts import deck_outline_prompt, layout_playbook_markdown
 from llm_helpers import (first_prompt, response_append, slide_outline, convo_backup,
-                           summarize_conversation, slides_from_conversation, outline_titles_from_conversation, extract_json, folders_setup,
+                           summarize_conversation, slides_from_conversation, outline_titles_from_conversation,
+                           outline_entries_from_conversation, extract_json, folders_setup,
                            robust_chat_completion, dark_panel_css, unified_theme)
 from slide_renderer import (build_slide_updates, on_thumbnail_select, _gallery_items_for, build_slide, _resolve_template, save_user_session,
                                load_user_session, compile_presentation_file, image_path_for,
@@ -36,7 +37,7 @@ from slide_renderer import (build_slide_updates, on_thumbnail_select, _gallery_i
                                LAYOUT_NAMES, slide_preview_file,
                                SLIDE_STRUCTURED, SLIDE_TEMPLATES, SLIDE_SOURCE_FOOTERS,
                                configure_project_paths)
-from layout_catalog import LAYOUT_LABELS, TEMPLATES, get_template
+from layout_catalog import LAYOUT_LABELS, TEMPLATES, get_template, layout_families
 from layout_manager import (build_template_deck, coerce_content, find_background,
                               recommend_layouts, structure_for_layout, flatten_content,
                               write_catalogue_markdown, PREVIEW_DIR, TEMPLATE_DECK)
@@ -56,6 +57,7 @@ try:
     LAYOUT_GALLERY_COLUMNS = max(3, min(12, int(os.getenv("LAYOUT_GALLERY_COLUMNS", "9"))))
 except (TypeError, ValueError):
     LAYOUT_GALLERY_COLUMNS = 9
+FAMILY_CHOICES = ["All families"] + layout_families()
 def fetch_ollama_models():
     """Fetch locally available Ollama models from /api/tags at startup."""
     base = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434").rstrip("/")
@@ -101,8 +103,8 @@ slide_contents = [""] * MAX_SLIDES
 deck_brief = None   # ONE colour/shape/style brief shared by every slide of the current deck
 layout_recommendations = {}   # slide number (1-based) -> {"layout_id": ..., "reason": ...}
 design_ready = False   # True once slides exist -> the main button becomes "Regenerate Slide Design"
-INITIALIZE_LABEL = "✨ Initialize Slides"
-REGENERATE_LABEL = "🎨 Regenerate Slide Design"
+INITIALIZE_LABEL = "2. Initialize slides"
+REGENERATE_LABEL = "Regenerate visual design"
 
 
 def _outline_text():
@@ -330,17 +332,27 @@ def response_streamer_outline(model, user_input_message, slide_count):
 
 
 
-def regenerate_single_slide(ollama, slide_index, current_title, current_content, user_feedback, model_selection):
+def regenerate_single_slide(ollama, slide_index, current_title, current_content, user_feedback, model_selection, layout=None):
     """Refine one slide from user feedback. Returns exactly two updates: (title, content)."""
     if not (user_feedback or "").strip():
         gr.Warning("Please provide feedback before re-generating.")
         return gr.update(), gr.update()
 
+    template = get_template(layout) if layout else None
+    layout_hint = ""
+    if template:
+        layout_hint = (
+            f" This slide uses layout {template.id} {template.name}. "
+            f"Shape the lines for: {template.content_pattern}."
+        )
+
     refine_prompt = [
         {"role": "system", "content": (
-            "You are a professional deck layout editor. Modify the provided slide title and content "
+            "You are a professional deck editor. Modify the provided slide title and content "
             "based strictly on the user feedback. Return ONLY valid JSON with keys 'title' (string) and "
-            "'content' (array of 3-6 short bullet strings, no bullet characters).")},
+            "'content' (array of 3-6 short strings, no bullet characters). "
+            "The title states the conclusion. Keep facts; do not invent numbers."
+            + layout_hint)},
         {"role": "user", "content": f"Current Title: {current_title}\nCurrent Content: {current_content}\nUser Feedback: {user_feedback}"},
     ]
 
@@ -473,14 +485,17 @@ def slides_setup(model, slide_count=0):
     requested_count = max(1, min(requested_count, MAX_SLIDES))
 
     # The approved outline in the chat is the source of truth for the slide count.
-    outline_titles = outline_titles_from_conversation(global_prompt)
+    outline_entries = outline_entries_from_conversation(global_prompt)
+    outline_titles = [entry["title"] for entry in outline_entries] or outline_titles_from_conversation(global_prompt)
+    outline_purposes = [entry.get("purpose", "") for entry in outline_entries]
     print(f"[slides] outline items found: {len(outline_titles)}; target count field: {requested_count}")
 
     progress("Reading the approved outline")
     progress(f"Drafting slide content with {model}")
     try:
         slides = slides_from_conversation(ollama, global_prompt, model, requested_count,
-                                          expected_titles=outline_titles)
+                                          expected_titles=outline_titles,
+                                          expected_purposes=outline_purposes)
         PPT_DIR_FOLDER, ARCHIVE_DIR, SESSIONS_DIR, SLIDE_PREVIEW_DIR, SLIDE_LAYOUTS = folders_setup(ollama, global_prompt[-1]['content'], model=model)
         configure_project_paths(PPT_DIR_FOLDER, SLIDE_PREVIEW_DIR)
     except Exception as e:
@@ -554,7 +569,9 @@ def slides_setup(model, slide_count=0):
     try:
         picks = recommend_layouts(
             ollama, model, _outline_text(),
-            [{"title": t, "content": c} for t, c in slides],
+            [{"title": t, "content": c,
+              "purpose": outline_purposes[i] if i < len(outline_purposes) else ""}
+             for i, (t, c) in enumerate(slides)],
         )
     except Exception as e:
         gr.Warning(f"Layout recommendation failed ({e}); a heuristic layout was used instead.")
@@ -620,7 +637,11 @@ def slides_setup(model, slide_count=0):
             gr.update(value=default_session_name), gr.update(interactive=True)] + updates + note_updates
 
 
-message_input = gr.Textbox(label="Presentation Topic", info="Hi, please share a brief overview of the presentation topic: ", lines=7)
+message_input = gr.Textbox(
+    label="Brief",
+    info="Audience, occasion, and what you want them to decide. Example: Board review of the Q3 plan; ask for hire approval.",
+    lines=7,
+)
 model_selector = gr.Dropdown(model_list, label="Select Model", value=DEFAULT_OLLAMA_MODEL)
 message_output = gr.Markdown(label="Response:")
 
@@ -648,21 +669,21 @@ def reset_chat():
 
 
 def submit_lock():
-    return gr.update(interactive=False, value="Generating..."), gr.update(interactive=False), gr.update(interactive=False)
+    return gr.update(interactive=False, value="Working..."), gr.update(interactive=False), gr.update(interactive=False)
 
 def submit_unlock():
-    return gr.update(interactive=True, value="Submit"), gr.update(interactive=True), gr.update(interactive=True)
+    return gr.update(interactive=True, value="Propose outline"), gr.update(interactive=True), gr.update(interactive=True)
 
 def initialize_lock():
-    return gr.update(interactive=False), gr.update(interactive=False), gr.update(interactive=False, value="Generating Slides...")
+    return gr.update(interactive=False), gr.update(interactive=False), gr.update(interactive=False, value="Building slides...")
 
 def initialize_unlock():
     return gr.update(interactive=True), gr.update(interactive=True), gr.update(interactive=True, value=REGENERATE_LABEL if design_ready else INITIALIZE_LABEL)
 
 
 def make_refresh_handler(slide_idx):
-    def handler(current_t, current_c, feedback, model):
-        return regenerate_single_slide(ollama, slide_idx, current_t, current_c, feedback, model)
+    def handler(current_t, current_c, feedback, model, layout):
+        return regenerate_single_slide(ollama, slide_idx, current_t, current_c, feedback, model, layout)
     return handler
 
 
@@ -731,8 +752,12 @@ def _layout_note(slide_index, layout_label):
     rec = layout_recommendations.get(slide_index + 1, {})
     lines = []
     if rec:
-        lines.append(f"🤖 **LLM recommendation:** `{rec.get('layout_id', '')}` — {rec.get('reason', '')}")
+        rec_id = rec.get("layout_id", "")
+        rec_tpl = get_template(rec_id)
+        rec_name = rec_tpl.name if rec_tpl else rec_id
+        lines.append(f"**Recommended:** `{rec_id}` {rec_name} — {rec.get('reason', '')}")
     lines.append(_layout_info_for(layout_label))
+    lines.append("Pick a matching layout, then click **Redraw this slide**.")
     return "\n\n".join(lines)
 
 
@@ -973,64 +998,61 @@ WHITE_TEXT_CSS = """
 .gradio-container button.primary, .gradio-container button.primary * { color: #ffffff; }
 """
 
-with gr.Blocks(theme=unified_theme, title="Local Deck Compiler", css=dark_panel_css + PROGRESS_CSS + WHITE_TEXT_CSS, js=FORCE_DARK_JS) as demo:
+with gr.Blocks(theme=unified_theme, title="Deckmaker", css=dark_panel_css + PROGRESS_CSS + WHITE_TEXT_CSS, js=FORCE_DARK_JS) as demo:
     sessions_dir_state = gr.State(SESSIONS_DIR)
     max_slides_var = gr.State(MAX_SLIDES)
     ppt_dir_folder_var = gr.State(PPT_DIR_FOLDER)
     slide_preview_var = gr.State(SLIDE_PREVIEW_DIR)
-    gr.Markdown("# 🎬 AI Presentation Studio & Design Engine Workspace", elem_id="app-header")
+    gr.Markdown("# Deckmaker", elem_id="app-header")
+    gr.Markdown(
+        "Build an editable PowerPoint from a brief: **1. Outline** → **2. Initialize slides** "
+        "→ **3. Choose a layout per slide** → **4. Compile**."
+    )
 
-    # --- PROFILES & TRACKING ENGINE CONTROLS ---
     with gr.Group():
-        gr.Markdown("---")
-        with gr.Accordion(label="📁 Project Session Management Console", open=False):
-            gr.Markdown("## Session Management")
-            gr.Markdown("---")
-            gr.HTML("<div style='height: 1px;'></div>")
+        with gr.Accordion(label="Saved projects", open=False):
             with gr.Row():
                 session_input = gr.Textbox(
-                    label="📁 Local Project Session Identifier Name",
-                    placeholder="Enter workspace profiles target title name (e.g., Marketing-Q4-Deck)...",
+                    label="Project name",
+                    placeholder="e.g. Q4 board update",
                     scale=2
                 )
-                save_state_btn = gr.Button("💾 Save Current Session", interactive=False)
-                load_state_btn = gr.Button("📂 Resume Old Session")
+                save_state_btn = gr.Button("Save", interactive=False)
+                load_state_btn = gr.Button("Resume")
             with gr.Row():
                 saved_sessions_dropdown = gr.Dropdown(
                     choices=_list_saved_sessions(), value=None, interactive=True, scale=4,
-                    label="Saved projects (pick one to resume - or type a session name above)",
+                    label="Pick a saved project to resume",
                 )
-                refresh_sessions_btn = gr.Button("🔄 Refresh list", scale=1)
-        status_marquee = gr.Markdown("---")
+                refresh_sessions_btn = gr.Button("Refresh list", scale=1)
+        status_marquee = gr.Markdown("")
 
-        gr.Markdown("---")
-        gr.HTML("<div style='height: 25px;'></div>")
-        gr.Markdown("## 🧑‍🏫 Describe the Presentation Topic")
-        gr.Markdown("---")
-        gr.HTML("<div style='height: 1px;'></div>")
+        gr.Markdown("## 1. Describe the talk and agree the outline")
+        gr.Markdown(
+            "Say who the audience is and what decision you want. The outline should give each "
+            "slide a **job** (opening, exec summary, evidence, comparison, next steps…) so the "
+            "layout library can pick a professional pattern instead of a stack of bullet slides."
+        )
 
         with gr.Row():
             with gr.Column(scale=1):
                 model_selector.render()
                 message_input.render()
                 count_input = gr.Number(
-                    label="Slide Target Count", value=0, precision=0, minimum=0, maximum=MAX_SLIDES,
-                    interactive=True, info="upto 25 slides; 0 for auto"
+                    label="Target slide count", value=0, precision=0, minimum=0, maximum=MAX_SLIDES,
+                    interactive=True, info="0 = let the outline decide (max 25)"
                 )
                 with gr.Row():
-                    reset_btn = gr.Button("Reset Chat")
-                    submit_btn = gr.Button("Submit", variant="primary")
+                    reset_btn = gr.Button("Reset")
+                    submit_btn = gr.Button("Propose outline", variant="primary")
             with gr.Column(scale=2):
                 message_output.render()
         inputs = [model_selector, message_input, count_input]
 
         with gr.Row():
-            gr.HTML("<div style='width: 1px;'></div>")
             with gr.Column(scale=5):
-                gr.HTML("<div style='height: 25px;'></div>")
-                generate_btn = gr.Button("✨ Initialize Slides", variant="primary")
+                generate_btn = gr.Button("2. Initialize slides", variant="primary")
                 progress_box = gr.HTML(value="")
-            gr.HTML("<div style='width: 1px;'></div>")
 
         # --- DYNAMIC GRID INTERACTIVE COMPONENT WORKSPACE ---
         generation_events = []
@@ -1044,24 +1066,24 @@ with gr.Blocks(theme=unified_theme, title="Local Deck Compiler", css=dark_panel_
 
         with gr.Column(visible=False, elem_id="workspace-section") as workspace_section:
 
-            gr.HTML("<div style='height: 25px;'></div>")
-            gr.Markdown("## 🛠️ Slides Content and Layout")
-            gr.Markdown("---")
-            gr.HTML("<div style='height: 1px;'></div>")
+            gr.Markdown("## 3. Review content and layouts")
+            with gr.Accordion(label="Layout playbook — which template for which job", open=False):
+                gr.Markdown(layout_playbook_markdown())
 
             for i in range(MAX_SLIDES):
-                with gr.Accordion(label=f'Slide {i+1}: ', open=True) as slide_box:
-                    gr.Markdown(f"## 🖼️ Slide {i+1}")
+                with gr.Accordion(label=f'Slide {i+1}: ', open=(i == 0)) as slide_box:
 
                     with gr.Row(equal_height=True):
-                        # SLIDE CONTENTS
                         with gr.Column(scale=3):
-                            title_textbox = gr.Textbox(value="", label=f"Slide {i+1} Title")
-                            content_textbox = gr.TextArea(value="", label=f"Slide {i+1} Contents", lines=10)
+                            title_textbox = gr.Textbox(value="", label=f"Slide {i+1} title")
+                            content_textbox = gr.TextArea(
+                                value="", label=f"Slide {i+1} content",
+                                lines=10,
+                                info="Short parallel lines. Numbers, owners and dates belong on the line when the layout needs them.",
+                            )
                             title_textboxes.append(title_textbox)
                             content_textboxes.append(content_textbox)
 
-                        # SLIDE IMAGE - stays EMPTY until this slide has been generated
                         with gr.Column(scale=3):
                             slide_image_component = gr.Image(
                                 value=image_path_for(i, PPT_DIR_FOLDER, SLIDE_PREVIEW_DIR),
@@ -1076,28 +1098,33 @@ with gr.Blocks(theme=unified_theme, title="Local Deck Compiler", css=dark_panel_
 
                     with gr.Row():
                         with gr.Column(scale=2):
-                            model_selector_slide = gr.Dropdown(["Default"] + model_list, label="Select model", value="Default", interactive=True)
+                            model_selector_slide = gr.Dropdown(["Default"] + model_list, label="Model for this slide", value="Default", interactive=True)
                         with gr.Column(scale=8):
                             user_feedback_box = gr.Textbox(
-                                label="User Feedback",
-                                placeholder="Please share your feedback here..."
+                                label="Feedback for this slide",
+                                placeholder="e.g. Lead with the $12m figure; drop the third bullet"
                             )
 
-                    # --- LAYOUT SELECTOR - one per slide ---
-                    with gr.Accordion(label=f'🎨 Layout for Slide {i+1}', open=False):
-                        with gr.Row():
-                            with gr.Column(scale=2):
-                                slide_layout = gr.Dropdown(
-                                    LAYOUT_LABELS,
-                                    label="Selected Layout (LLM recommended - change it any time)",
-                                    value=LAYOUT_LABELS[1],
-                                    interactive=True,
-                                )
-                            with gr.Column(scale=3):
-                                layout_note = gr.Markdown(_layout_note(i, LAYOUT_LABELS[1]))
-                                layout_note_components.append(layout_note)
+                    layout_note = gr.Markdown(_layout_note(i, LAYOUT_LABELS[1]))
+                    layout_note_components.append(layout_note)
+                    with gr.Row():
+                        with gr.Column(scale=2):
+                            family_filter = gr.Dropdown(
+                                FAMILY_CHOICES,
+                                label="Filter layouts by family",
+                                value="All families",
+                                interactive=True,
+                            )
+                        with gr.Column(scale=3):
+                            slide_layout = gr.Dropdown(
+                                LAYOUT_LABELS,
+                                label="Layout",
+                                value=LAYOUT_LABELS[1],
+                                interactive=True,
+                            )
 
-                        gr.Markdown("**Template gallery** — click a layout to use it for this slide:")
+                    with gr.Accordion(label=f'Browse layouts for slide {i+1}', open=False):
+                        gr.Markdown("Click a thumbnail to apply it. Then **Redraw this slide** so the content fits the new pattern.")
                         layout_gallery = gr.Gallery(
                             value=_gallery_items_for(LAYOUT_LABELS[1]),
                             columns=LAYOUT_GALLERY_COLUMNS,
@@ -1106,31 +1133,39 @@ with gr.Blocks(theme=unified_theme, title="Local Deck Compiler", css=dark_panel_
                             show_label=True,
                             object_fit="contain",
                             elem_classes=["template-gallery"],
-                            label=f"Choose a layout for slide {i+1} (selected layout is marked ✓)",
+                            label=f"Layouts for slide {i+1} (selected is marked ✓)",
                         )
                         layout_gallery_components.append(layout_gallery)
                         slide_status = gr.Markdown("")
 
                     with gr.Row():
-                        render_btn = gr.Button(f"🎨 Update slide {i+1} content", variant="secondary")
-                        generate_slide_btn = gr.Button(f"🎬 Generate slide {i+1}", variant="primary")
+                        render_btn = gr.Button(f"Apply feedback to slide {i+1}", variant="secondary")
+                        generate_slide_btn = gr.Button(f"Redraw slide {i+1}", variant="primary")
 
                     gr.HTML("<div style='height: 25px;'></div>")
 
                     # clicking a template in THIS slide's gallery selects it for THIS slide
                     layout_gallery.select(
                         fn=on_thumbnail_select,
-                        inputs=[slide_layout],
+                        inputs=[slide_layout, family_filter],
                         outputs=[slide_layout, layout_gallery],
                     )
 
-                    def _layout_change_with_gallery(layout_label, slide_idx=i):
-                        return _layout_note(slide_idx, layout_label), _gallery_items_for(layout_label)
+                    def _layout_change_with_gallery(layout_label, family, slide_idx=i):
+                        return _layout_note(slide_idx, layout_label), _gallery_items_for(layout_label, family)
+
+                    def _family_filter_change(family, layout_label):
+                        return _gallery_items_for(layout_label, family)
 
                     slide_layout.change(
                         fn=_layout_change_with_gallery,
-                        inputs=[slide_layout],
+                        inputs=[slide_layout, family_filter],
                         outputs=[layout_note, layout_gallery],
+                    )
+                    family_filter.change(
+                        fn=_family_filter_change,
+                        inputs=[family_filter, slide_layout],
+                        outputs=[layout_gallery],
                     )
 
                     generated_slide_event = generate_slide_btn.click(
@@ -1143,7 +1178,7 @@ with gr.Blocks(theme=unified_theme, title="Local Deck Compiler", css=dark_panel_
 
                     render_event = render_btn.click(
                         fn=make_refresh_handler(i),
-                        inputs=[title_textbox, content_textbox, user_feedback_box, model_selector_slide],
+                        inputs=[title_textbox, content_textbox, user_feedback_box, model_selector_slide, slide_layout],
                         outputs=[title_textbox, content_textbox]
                     )
                     render_events.append(render_event)
@@ -1168,21 +1203,23 @@ with gr.Blocks(theme=unified_theme, title="Local Deck Compiler", css=dark_panel_
                 trigger = component.change if isinstance(component, gr.Dropdown) else component.blur
                 trigger(fn=_save_current_session, inputs=checkpoint_inputs, outputs=status_marquee)
 
-            # --- COMPILATION CONTROL TERMINAL PANEL LAYER ---
-            gr.Markdown("---")
-
+            gr.Markdown("## 4. Redraw the deck and compile")
+            gr.Markdown(
+                "**Redraw all slides** fits current titles and layouts again (and refreshes artwork). "
+                "**Compile PowerPoint** builds the editable `.pptx` from the previews you have now."
+            )
             progress_box_all = gr.HTML(value="")
             with gr.Row(elem_id="compile-action-bar"):
                 with gr.Column(scale=5):
                     with gr.Row():
-                        generate_all_btn = gr.Button("🎬 Generate all slides", variant="primary")
-                        compile_btn = gr.Button("📦 Compile", variant="primary")
+                        generate_all_btn = gr.Button("Redraw all slides", variant="secondary")
+                        compile_btn = gr.Button("Compile PowerPoint", variant="primary")
 
-            with gr.Accordion(label='File Outputs', open=False):
+            with gr.Accordion(label="Download", open=True):
                 with gr.Column(scale=2):
                     compilation_output_box = gr.Markdown()
                 with gr.Column(scale=1):
-                    download_file_widget = gr.File(label="Download PowerPoint (.pptx)")
+                    download_file_widget = gr.File(label="PowerPoint (.pptx)")
 
         # --- EVENT ROUTERS ---
         step1_outputs = [sessions_dir_state, ppt_dir_folder_var, slide_preview_var, session_input, save_state_btn, workspace_section] + ui_slots + layout_note_components

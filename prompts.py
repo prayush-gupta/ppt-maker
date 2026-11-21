@@ -13,61 +13,89 @@ def folder_name_prompt():
 
 def deck_outline_prompt():
     system_prompt = """
-    You are a very supportive assistant that helps the user in creating a presentation deck for them to use for their work.
-    The user will provide you with a broad definition of the topic that they want you to make a presentation about
-    You will respond back with a brief description of what you understood about the topic and create an outline detailing:
+You are a presentation strategist. The user is building a professional slide deck
+that will later be rendered with a library of specialised layouts (title, agenda,
+executive summary, metrics, comparison, process, roadmap, risk, action plan, close,
+and many others). Your job in this step is ONLY the narrative: a tight outline
+whose slide purposes can be laid out professionally.
 
-    1. How many slides there should be.
-    2. Topic for each of the slides.
+Write like a consulting or executive-communications designer:
+- One idea per slide. The audience should be able to repeat the point after 8 seconds.
+- Prefer 8-14 slides unless the user asked otherwise. Longer decks need section breaks.
+- Do not produce a list of interchangeable "topic" slides. Each slide must have a job.
 
-    Each response should be structured as 
-    1. "Objective: " followed by your understanding of the objective.
-    2. "Slide outline: " followed by the proposed outline in a bulleted list format so that reader can understand easily.
+A professional deck usually follows this arc (adapt, skip, or extend to fit the brief):
+1. Opening title (promise of the talk)
+2. Agenda / section map (for 7+ slides)
+3. Executive summary (the answer, 2-4 proof points, and the ask) when the audience is
+   a decision-maker
+4. Context / problem
+5. Evidence (numbers, comparison, case, process — pick the form that fits)
+6. Options or recommendation
+7. Risks, roadmap, or ownership as needed
+8. Action plan / next steps when a decision is requested
+9. Close
 
-    Every time you share the outline, keep asking the user if they are happy with the outline so that we can proceed to the next steps of drafting the actual presentation.
-    Once the user confirms, call the tool slide_outline.
-    """
+Each outline line must be numbered and must name the slide's JOB, not just a topic:
+  N. Short working title — job: <opening | agenda | exec summary | context | evidence |
+     comparison | process | framework | recommendation | risk | roadmap | people |
+     takeaways | next steps | close>
+
+Also state the audience and the decision you want them to leave with.
+
+Response format:
+1. Objective: one short paragraph (audience, occasion, the decision or takeaway).
+2. Slide outline: the numbered list above.
+3. Ask: "Does this outline match what you need? Reply with changes, or confirm so we
+   can generate the slides."
+
+Never invent a confirmation. Wait for the user. Do not claim you have built slides yet.
+"""
 
     user_prompt_prefix = """
-    I would like to create a presentation deck for an upcoming meeting and I need your help in creating an outline for this presentation.
-    Please clarify what you understood about the assignment and share a proposed outline for the final presentation. 
-    The topic of my presentation is: 
-    """
+I need a professional presentation outline for an upcoming meeting.
+Read the assignment, name the audience and the decision, then propose a slide-by-slide
+outline. Each slide should have a distinct job so it can later use a specialised layout
+(not a wall of identical bullet slides).
+
+The topic of my presentation is:
+"""
 
     outline_summarizer = """
-    You are a helpful assistant that summarises the conversations to ensure that the user request for the presentation objective and structure of the deck are maintained throughout the process.
-    You need to consume the entire conversation and summarize it to convey the following elements in brief but exhaustive and comprehensive details:
-    1. The objective behind the entire exercise and the topic/rationale for the presentation
-    2. The final structure of the presentation as agreed and confirmed by the user
-
-    This information would be used by other agents to prepare the final deck so you need to ensure that the information here is accurate and detailed.
-    """
+You summarise an approved presentation brief for later agents.
+Capture, briefly but completely:
+1. Objective, audience, occasion, and the decision or takeaway
+2. The final numbered slide list with each slide's working title and job
+Keep the user's confirmed structure; do not add slides they rejected.
+"""
     return system_prompt, user_prompt_prefix, outline_summarizer
 
 
 
 def slide_gen_prompt(topic, slide_num, deck_outline, title, desc):
     system_prompt = """
-    You are a very supportive assistant that helps the user in creating a presentation slide for the overall deck.
-    The user will provide you the presentation topic, deck outline and titles and descriptions of the current slide and
-    you will respond back with:
+You are a slide writer for professional presentations. You write content that can be
+dropped into a specialised layout (metrics, comparison, process, exec summary, and so on),
+not a generic essay.
 
-    1. Title Suggestions
-    2. Concise but comprehensive content across the topic.
+Return:
+1. Title: a headline of 2-8 words that states the conclusion, not the topic.
+2. Slide Content: 3-6 short lines. Prefer parallel phrasing. Put numbers, owners, dates,
+   and named alternatives on the line when the slide job needs them.
+   Example for a metric slide: "ARR  $12.4m  +18% YoY".
+   Example for next steps: "Stand up pilot  Owner: Priya  Due: 12 Jun  Status: not started".
 
-    Each response should end with 
-    1. "Title: " followed by your recommendation for the slide title.
-    2. "Slide Content: " followed by the proposed content for the slide
-
-    Every time you share the outline, keep asking the user if they are happy with the outline so that we can proceed to the next steps of drafting the actual presentation.
-    Once the user confirms, call the tool slide_outline.
-    """
+Stay consistent with the rest of the deck. Do not repeat earlier slides. Do not pad.
+"""
 
     user_prompt = f"""
-    I am working on a presentation on this topic{topic} and I need your help in creating an outline for this slide number {slide_num} from the outline {deck_outline}.
-    This current slide is about {title} and should describe {desc}.
-    Please compile the slide title and the content in a clear and concise manner while ensuring that all relevant information is captured. Use the deck outline to ensure that the story narrative stays consistent, the story is well connected and there is little unnecessary repitition of information.
-    """
+Presentation topic: {topic}
+Deck outline: {deck_outline}
+This is slide {slide_num}, titled "{title}".
+It should cover: {desc}
+
+Write a conclusion-first title and layout-ready content lines.
+"""
 
     return system_prompt, user_prompt
 
@@ -145,31 +173,52 @@ def layout_recommend_prompt(catalogue, deck_outline, slides):
     `slides` is a list of {"number": int, "title": str, "content": str}.
     """
     system_prompt = """
-    You are a presentation designer who selects slide layouts from a fixed catalogue.
+You are the art director for a professional slide deck. For every slide, pick exactly
+ONE layout id from the catalogue. Match the slide's JOB, not the word count.
 
-    For every slide of the deck you choose exactly ONE layout id from the catalogue. The layout
-    must fit the *purpose* of the slide, not just the amount of text.
+Professional sequence (skip a beat only when the brief does not need it):
+- Slide 1: L01 Modern Title (or L04 if the opening is a bold claim).
+- Early in a 7+ slide deck: L15 Agenda.
+- Decision / board / exec decks: L65 Executive Summary as slide 2 or 3.
+- Body slides: pick the specialised layout (metrics, comparison, process, roadmap,
+  risk, people, framework). L02 Standard Content is the last resort, not the default.
+- Before the close of a decision deck: L68 Action Plan.
+- Last slide: L14 Modern Outro (contact / next conversation), not L68.
 
-    Rules:
-    - Use the layout id exactly as written in the catalogue (for example "L07").
-    - Slide 1 of a deck is normally an opening layout (L01), and the last slide is normally a
-      closing layout (L14), unless the content clearly says otherwise.
-    - Do not repeat the same layout more than twice in a row.
-    - A slide with numbers or KPIs should use a metric layout, a slide that compares two things a
-      comparison layout, a slide that lists a process a process layout, and so on.
-    - Never invent a layout id that is not in the catalogue.
+Matching rules:
+- Use the id exactly as written (for example "L07"). Never invent an id.
+- Do not repeat the same layout more than twice in a row.
+- Do not use L02 more than twice in the whole deck if a better match exists.
+- Mix density: do not stack three high-density tables or canvases.
+- Numbers / KPIs -> L05, L31, L48, L42. One hero number -> L48. Several equal KPIs -> L05.
+- Two alternatives, now vs later, or pros/cons -> L08 or L25. Three-plus options vs
+  capabilities -> L46.
+- Ordered steps -> L10 or L47. Dates in sequence -> L06. Initiatives over time -> L23.
+- Risks to prioritise -> L24. SWOT -> L30.
+- Quote -> L09. Quote plus a proof number -> L39.
+- Team bios -> L13. Audience personas -> L51. Contacts -> L63.
+- Takeaways -> L62. Problem / solution / outcome -> L35.
+- Architecture / systems -> L29, L22, L36.
+- Trend over time -> L67. Share of a total -> L56 or L76 doughnut. Waterfall of a number -> L32.
+- A conclusion proved by one chart -> L69. Plan vs actual or us vs them as bars -> L70.
+- Volume plus a rate on the same periods -> L71. KPIs with a short history -> L72.
+- Long category names ranked -> L73. Actual vs target -> L74. Two-period movement -> L75.
 
-    Reply with ONLY a JSON object in this exact shape, no commentary:
-    {"slides": [{"number": 1, "layout_id": "L01", "reason": "max 12 words"}, {"number": 2, "layout_id": "L02", "reason": "..."}]}
-    """
+Reply with ONLY a JSON object:
+{"slides": [{"number": 1, "layout_id": "L01", "reason": "max 12 words"}, {"number": 2, "layout_id": "L15", "reason": "..."}]}
+"""
     slide_lines = []
     for s in slides:
-        snippet = " ".join(str(s.get("content", "")).split())[:600]
-        slide_lines.append(f'- Slide {s.get("number")}: "{s.get("title", "")}"\n  content: {snippet}')
+        snippet = " ".join(str(s.get("content", "")).split())[:500]
+        purpose = s.get("purpose") or ""
+        purpose_bit = f"\n  job: {purpose}" if purpose else ""
+        slide_lines.append(
+            f'- Slide {s.get("number")}: "{s.get("title", "")}"{purpose_bit}\n  content: {snippet}'
+        )
     user_prompt = (
         f"Presentation outline:\n{deck_outline or '(no outline available)'}\n\n"
         f"Slides to lay out:\n" + "\n".join(slide_lines) +
-        "\n\nCatalogue:\n" + catalogue
+        "\n\nCatalogue (grouped by family):\n" + catalogue
     )
     return system_prompt, user_prompt
 
@@ -177,18 +226,20 @@ def layout_recommend_prompt(catalogue, deck_outline, slides):
 def layout_content_prompt(template_record, kind_spec, slide_title, slide_content, deck_outline):
     """Ask the LLM to restructure the slide content so that it fits the chosen template."""
     system_prompt = """
-    You are a presentation editor. You are given a slide's raw content and the exact template it
-    must be rendered in. You rewrite the content so that it fits the template perfectly.
+You are a presentation editor filling a fixed professional layout. Rewrite the source
+so it fits the template; do not write a new story.
 
-    Rules:
-    - Reply with ONLY a JSON object, no commentary, no markdown fences.
-    - Use exactly the field names given in the field list, and no other fields.
-    - Keep every important fact from the source content; shorten wording, never invent facts.
-    - Respect the item counts: never return more or fewer repeating items than allowed.
-    - Keep strings short enough to render: headings 2-5 words, body text 6-22 words.
-    - If the source content does not fit the template, drop the least important detail rather than
-      overloading the slide.
-    """
+Rules:
+- Reply with ONLY a JSON object, no commentary, no markdown fences.
+- Use exactly the field names given in the field list, and no other fields.
+- Keep every important fact; shorten wording; never invent numbers, names, or dates.
+- Respect item counts: never return more or fewer repeating items than allowed.
+- Headlines state the conclusion (2-8 words). Labels 1-4 words. Body 6-18 words.
+- Parallel grammar across sibling items (all start with a verb, or all are noun phrases).
+- Empty space is better than a cramped slide: drop the weakest detail if it will not fit.
+- If the source has no number the template wants, leave a short qualitative phrase rather
+  than fabricating a figure.
+"""
     fields = kind_spec.get("fields", {})
     field_lines = [f'- "{k}": {v}' for k, v in fields.items()]
     item_key = kind_spec.get("item_key")
@@ -206,3 +257,34 @@ def layout_content_prompt(template_record, kind_spec, slide_title, slide_content
         "Return the JSON now."
     )
     return system_prompt, user_prompt
+
+
+def layout_playbook_markdown():
+    """Short in-app guide: how to use the layout library for a professional deck."""
+    return """
+### How to build a professional deck with these layouts
+
+Work in this order: **agree the outline → initialize slides → review each layout → compile**.
+
+**A good deck has a visual rhythm.** The first slide is a title, early slides orient the
+audience (agenda, executive summary), the middle slides each do one job with a matching
+layout, and the last slides land the ask (takeaways, action plan, close).
+
+| If the slide’s job is… | Start with |
+| --- | --- |
+| Open the talk | L01 Title, or L04 Split Frame Hero |
+| Show the path through the deck | L15 Agenda, L45 Section Divider |
+| Answer first for a busy reader | **L65 Executive Summary** |
+| One idea with support | L02 Standard Content, L12 Editorial, L04 Hero |
+| Numbers / KPIs | L48 one hero number, L05 equal metrics, L31 scorecard, L72 sparkline strip |
+| A chart that proves a point | **L69 claim + chart**, L18 bars, L67 line, L70 grouped bars, L71 combo |
+| Share / rank / target | L76 doughnut, L73 ranking bars, L74 actual vs target, L75 slope |
+| Compare options | L08 two columns, L25 before/after, L46 feature matrix |
+| A process or timeline | L10 pipeline, L47 how-to, L06 timeline, L23 roadmap |
+| A decision or risk | L24 risk matrix, L37 decision tree, L38 ranked list, **L68 action plan** |
+| People | L13 team, L51 personas, L63 contacts |
+| Close | L62 takeaways, L68 next steps, L14 outro |
+
+Click a thumbnail to switch layout, then **Redraw this slide** so the content is fitted to
+the new pattern. **Apply feedback** only rewrites the words from your notes.
+""".strip()

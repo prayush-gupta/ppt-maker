@@ -33,7 +33,7 @@ from pptx.enum.shapes import MSO_SHAPE
 from pptx.enum.text import PP_ALIGN
 from prompts import slide_gen_prompt
 from llm_helpers import response_generator
-from layout_catalog import LAYOUT_LABELS, TEMPLATES, get_template, template_label
+from layout_catalog import LAYOUT_LABELS, TEMPLATES, get_template, template_label, templates_in_family
 from layout_manager import (
     build_template_previews, coerce_content, default_layout_for, find_background,
     flatten_content, render_slide,
@@ -168,8 +168,9 @@ def build_slide_updates(MAX_SLIDES, PPT_DIR_FOLDER, SLIDE_PREVIEW_DIR, titles, c
                 layout = template_label(layout_ids[i])
             else:
                 layout = template_label(suggest_layout(title, content))
+            layout_id = (layout.split(" · ")[0] if layout else "")
             updates.extend([
-                gr.update(visible=True, label=f"Slide {i + 1}: {title}"),
+                gr.update(visible=True, label=f"Slide {i + 1}: {title}  ·  {layout_id}".rstrip(" · ")),
                 gr.update(value=title),
                 gr.update(value=content),
                 gr.update(value=layout),
@@ -188,10 +189,25 @@ def build_slide_updates(MAX_SLIDES, PPT_DIR_FOLDER, SLIDE_PREVIEW_DIR, titles, c
     return updates
 
 
-def _gallery_items_for(selected_label=None):
-    """Return larger gallery cards, with a visible check/border on the selected layout."""
+def _gallery_caption_label(caption):
+    """Strip the selected marker so captions still match LAYOUT_LABELS."""
+    text = str(caption or "")
+    prefix = "✓ SELECTED · "
+    return text[len(prefix):] if text.startswith(prefix) else text
+
+
+def _gallery_items_for(selected_label=None, family=None):
+    """Return gallery cards, with a visible check/border on the selected layout.
+
+    `family` filters to one catalogue family so 68 templates are easier to scan.
+    """
+    allowed = None
+    if family and family not in ("All families", "All", ""):
+        allowed = {tpl.label for tpl in templates_in_family(family)}
     result = []
     for path, caption in GALLERY_ITEMS:
+        if allowed is not None and caption not in allowed:
+            continue
         if caption != selected_label or not path or not os.path.isfile(path):
             result.append((path, caption))
             continue
@@ -221,17 +237,29 @@ def _gallery_items_for(selected_label=None):
     return result
 
 
-def on_thumbnail_select(evt: gr.SelectData, current_layout=None):
-    """Gallery click selects a layout; return both dropdown value and highlighted gallery."""
-    try:
-        selected = LAYOUT_NAMES[int(evt.index)]
-    except Exception:
-        value = getattr(evt, "value", None)
-        if isinstance(value, dict):
-            selected = value.get("caption") or ""
-        else:
-            selected = value or ""
-    return selected, _gallery_items_for(selected)
+def on_thumbnail_select(evt: gr.SelectData, current_layout=None, family=None):
+    """Gallery click selects a layout; resolve by caption so a family filter stays correct."""
+    selected = ""
+    value = getattr(evt, "value", None)
+    if isinstance(value, dict):
+        selected = value.get("caption") or value.get("label") or ""
+    elif isinstance(value, (list, tuple)) and len(value) >= 2:
+        selected = value[1]
+    elif isinstance(value, str):
+        selected = value
+    selected = _gallery_caption_label(selected)
+    if get_template(selected) is None:
+        visible = _gallery_items_for(current_layout, family)
+        try:
+            selected = _gallery_caption_label(visible[int(evt.index)][1])
+        except Exception:
+            try:
+                selected = LAYOUT_NAMES[int(evt.index)]
+            except Exception:
+                selected = current_layout or ""
+    if get_template(selected) is None:
+        selected = current_layout or selected
+    return selected, _gallery_items_for(selected, family)
 
 
 def first_slide_gen(topic, slide_num, deck_outline, title, content):
@@ -333,8 +361,9 @@ def load_user_session(SESSIONS_DIR, MAX_SLIDES, PPT_DIR_FOLDER, SLIDE_PREVIEW_DI
             # a stored layout may be an old name / id -> always fall back to a valid label
             tpl = get_template(s.get("layout", ""))
             layout = tpl.label if tpl else LAYOUT_LABELS[1]
+            layout_id = tpl.id if tpl else ""
             updates.extend([
-                gr.update(visible=True, label=f"Slide {i + 1}: {title}"),
+                gr.update(visible=True, label=f"Slide {i + 1}: {title}  ·  {layout_id}".rstrip(" · ")),
                 gr.update(value=title),
                 gr.update(value=s.get("content", "")),
                 gr.update(value=layout),

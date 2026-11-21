@@ -1678,35 +1678,477 @@ def _r_image_text(c, th, tpl, d, box):
         c.text(rx, y + h - 0.55, rw, 0.35, str(d["caption"]), 10.5, th.muted, italic=True)
 
 
+def _nice_max(v):
+    if v <= 0:
+        return 1.0
+    e = 10 ** math.floor(math.log10(v))
+    for m in (1, 2, 2.5, 5, 10):
+        if v <= m * e:
+            return m * e
+    return 10 * e
+
+
+def _fmt_val(v, unit=""):
+    a = abs(v)
+    if a >= 1_000_000:
+        t = f"{v / 1_000_000:.1f}".rstrip("0").rstrip(".") + "M"
+    elif a >= 10_000:
+        t = f"{v / 1000:.1f}".rstrip("0").rstrip(".") + "k"
+    elif a >= 100 or float(v).is_integer():
+        t = f"{v:,.0f}"
+    else:
+        t = f"{v:.1f}".rstrip("0").rstrip(".")
+    return t + (unit or "")
+
+
+def _as_points(values, labels=None):
+    pts = []
+    for i, raw in enumerate(values or []):
+        if isinstance(raw, dict):
+            pts.append({"label": str(raw.get("label", labels[i] if labels and i < len(labels) else i + 1)),
+                        "value": num(raw.get("value", 0))})
+        else:
+            lab = labels[i] if labels and i < len(labels) else str(i + 1)
+            pts.append({"label": str(lab), "value": num(raw)})
+    return pts
+
+
+def normalize_chart_series(data: Dict[str, Any]) -> List[Tuple[str, List[str], List[float]]]:
+    """Return [(name, labels, values), ...] from the shapes the catalogue uses."""
+    cats = [str(x) for x in (data.get("categories") or [])]
+    raw_series = data.get("series")
+    if isinstance(raw_series, list) and raw_series:
+        first = raw_series[0] if isinstance(raw_series[0], dict) else {}
+        if first.get("points") or first.get("values"):
+            out = []
+            for s in raw_series:
+                if not isinstance(s, dict):
+                    continue
+                pts = _as_points(s.get("points") or s.get("values") or [], cats or None)
+                labels = [p["label"] for p in pts]
+                vals = [p["value"] for p in pts]
+                out.append((str(s.get("name", "")), labels, vals))
+            if out:
+                return out
+        if "value" in first or "label" in first:
+            labels = [str(s.get("label", "")) for s in raw_series if isinstance(s, dict)]
+            vals = [num(s.get("value", 0)) for s in raw_series if isinstance(s, dict)]
+            return [("", labels, vals)]
+    pts = _as_points(data.get("points") or [])
+    if pts:
+        return [("", [p["label"] for p in pts], [p["value"] for p in pts])]
+    bars = data.get("bars") if isinstance(data.get("bars"), dict) else None
+    line = data.get("line") if isinstance(data.get("line"), dict) else None
+    if bars or line:
+        out = []
+        if bars:
+            bpts = _as_points(bars.get("values") or [], cats or None)
+            out.append((str(bars.get("name", "Volume")), [p["label"] for p in bpts], [p["value"] for p in bpts]))
+        if line:
+            lpts = _as_points(line.get("values") or [], cats or None)
+            out.append((str(line.get("name", "Rate")), [p["label"] for p in lpts], [p["value"] for p in lpts]))
+        if out:
+            return out
+    return [("", ["A", "B"], [0.0, 0.0])]
+
+
+def _plot_frame(c, th, box, labels, lo, hi, unit="", category=False):
+    """Axes, gridlines and x labels. Returns (left, right, top, bottom)."""
+    x, y, w, h = box
+    left, right = x + 0.95, x + w - 0.28
+    top, bottom = y + 0.42, y + h - 0.55
+    for k in range(5):
+        gv = lo + (hi - lo) * k / 4.0
+        gy = bottom - (bottom - top) * k / 4.0
+        c.line(left, gy, right, gy, th.border, 0.75 if k else 1.25, alpha=0.9)
+        c.text(x + 0.02, gy - 0.12, 0.88, 0.24, _fmt_val(gv, unit if k == 4 else ""), 10, th.muted, align="r")
+    n = max(1, len(labels))
+    every = 1 if n <= 8 else 2
+    step = (right - left) / n
+    for i, lab in enumerate(labels):
+        if i % every and i != n - 1:
+            continue
+        cx = left + i * step + step / 2 if category else _x_at(left, right, i, n)
+        c.text(cx - 0.55, bottom + 0.08, 1.1, 0.28, lab, 10, th.muted, align="c")
+    return left, right, top, bottom
+
+
+def _legend(c, th, x, y, w, names_colors):
+    if not names_colors or not any(n for n, _ in names_colors):
+        return 0.0
+    cx = x
+    for name, col in names_colors:
+        if not name:
+            continue
+        c.rect(cx, y + 0.06, 0.18, 0.12, fill=col, radius=0.02)
+        c.text(cx + 0.22, y, 1.6, 0.24, name, 10, th.body, valign="m")
+        cx += min(2.0, 0.5 + 0.09 * max(4, len(name)))
+        if cx > x + w - 1.4:
+            break
+    return 0.32
+
+
+def _value_range(series, include_zero=True):
+    vals = [v for _, _, vs in series for v in vs] or [0.0]
+    hi = _nice_max(max(vals)) if max(vals) > 0 else 0.0
+    lo = -_nice_max(-min(vals)) if min(vals) < 0 else 0.0
+    if include_zero:
+        lo = min(0.0, lo)
+        hi = max(0.0, hi)
+    if hi <= lo:
+        hi = lo + 1.0
+    return lo, hi
+
+
+def _x_at(left, right, i, n):
+    if n <= 1:
+        return (left + right) / 2.0
+    return left + (right - left) * (i / (n - 1))
+
+
+def draw_chart(c, th, data: Dict[str, Any], box, chart_type: Optional[str] = None):
+    """Draw a labelled chart into `box`. Shared by L18/L67 and the L69+ family."""
+    x, y, w, h = box
+    if w <= 0.4 or h <= 0.4:
+        return
+    kind = (chart_type or data.get("chart_type") or data.get("type") or "bar").lower()
+    unit = str(data.get("unit") or data.get("bar_unit") or "")
+    series = normalize_chart_series(data)
+    names = [s[0] for s in series]
+    labels = list(series[0][1])
+    n = max(1, len(labels))
+    for _, labs, vals in series[1:]:
+        if len(vals) > n:
+            n = len(vals)
+            labels = labs
+    colors = th.accent_cycle(max(2, len(series)))
+    legend_h = _legend(c, th, x + 0.15, y, w - 0.2, list(zip(names, colors)))
+    plot = (x, y + legend_h, w, max(0.5, h - legend_h))
+
+    if kind == "hbar":
+        _draw_hbar(c, th, plot, labels, series[0][2], unit)
+        return
+    if kind == "doughnut":
+        _draw_doughnut(c, th, plot, labels, series[0][2], str(data.get("total") or ""), unit)
+        return
+    if kind == "combo" and len(series) >= 2:
+        _draw_combo(c, th, plot, data, series, labels, colors, n, unit)
+        return
+    px, py, pw, ph = plot
+    if kind == "sparkline" or (ph < 2.2 and kind == "line"):
+        vals = series[0][2] or [0.0]
+        lo, hi = min(vals), max(vals)
+        if hi <= lo:
+            hi = lo + 1
+        npts = max(1, len(vals))
+        xs = [px + 0.08 + (pw - 0.16) * (i / max(1, npts - 1)) for i in range(npts)]
+        ys = [py + ph - 0.12 - (v - lo) / (hi - lo) * max(0.2, ph - 0.24) for v in vals]
+        for i in range(npts - 1):
+            c.line(xs[i], ys[i], xs[i + 1], ys[i + 1], th.accent, 2.0)
+        c.ellipse(xs[-1] - 0.06, ys[-1] - 0.06, 0.12, 0.12, fill=th.accent2)
+        return
+
+    lo, hi = _value_range(series)
+    categorical = kind not in ("line", "sparkline")
+    left, right, top, bottom = _plot_frame(c, th, plot, labels, lo, hi, unit, category=categorical)
+    span = hi - lo or 1.0
+
+    def y_at(v):
+        return bottom - (v - lo) / span * (bottom - top)
+
+    if kind in ("line", "sparkline"):
+        for si, (_, _, vals) in enumerate(series):
+            col = colors[si]
+            xs = [_x_at(left, right, i, max(1, len(vals))) for i in range(len(vals))]
+            ys = [y_at(v) for v in vals]
+            for i in range(len(vals) - 1):
+                c.line(xs[i], ys[i], xs[i + 1], ys[i + 1], col, 2.6 if si == 0 else 2.0)
+            peak = vals.index(max(vals)) if vals else 0
+            for i, (px, py, v) in enumerate(zip(xs, ys, vals)):
+                r = 0.08 if i in (0, peak, len(vals) - 1) else 0.055
+                c.ellipse(px - r, py - r, 2 * r, 2 * r, fill=col)
+                if i in (0, peak, len(vals) - 1):
+                    c.text(px - 0.55, py - 0.34, 1.1, 0.24, _fmt_val(v, unit if i == len(vals) - 1 else ""),
+                           10, th.text, bold=True, align="c")
+        return
+
+    n_ser = len(series)
+    step = (right - left) / max(1, n)
+    gap = step * 0.16
+    usable = step - gap
+    bw = usable / max(1, n_ser)
+    for i in range(n):
+        cluster_x = left + i * step + gap / 2
+        for si, (_, _, vals) in enumerate(series):
+            v = vals[i] if i < len(vals) else 0.0
+            bh = max(0.04, abs(y_at(v) - y_at(0)))
+            bx = cluster_x + si * bw
+            by = min(y_at(v), y_at(0))
+            last = n_ser == 1 and i == n - 1
+            c.rect(bx + bw * 0.08, by, bw * 0.84, bh,
+                   fill=colors[si] if n_ser > 1 else (th.accent if last else th.bar),
+                   alpha=1.0 if last or n_ser > 1 else 0.7)
+            if n_ser == 1:
+                c.text(bx - 0.05, by - 0.28, bw + 0.1, 0.24, _fmt_val(v, unit if i == n - 1 else ""),
+                       10, th.text, bold=True, align="c")
+    return
+
+
+def _draw_combo(c, th, plot, data, series, labels, colors, n, unit):
+    x, y, w, h = plot
+    inner = (x, y, max(1.0, w - 0.7), h)
+    bar_vals = series[0][2]
+    line_vals = series[1][2]
+    bar_lo, bar_hi = _value_range([series[0]])
+    line_lo, line_hi = _value_range([series[1]], include_zero=False)
+    line_unit = str(data.get("line_unit") or "")
+    left, right, top, bottom = _plot_frame(c, th, inner, labels, bar_lo, bar_hi, unit, category=True)
+    span_b = bar_hi - bar_lo or 1.0
+    span_l = line_hi - line_lo or 1.0
+
+    def y_bar(v):
+        return bottom - (v - bar_lo) / span_b * (bottom - top)
+
+    def y_line(v):
+        return bottom - (v - line_lo) / span_l * (bottom - top)
+
+    for k in range(5):
+        gv = line_lo + span_l * k / 4.0
+        gy = bottom - (bottom - top) * k / 4.0
+        c.text(right + 0.06, gy - 0.12, 0.7, 0.24,
+               _fmt_val(gv, line_unit if k == 4 else ""), 10, colors[1], align="l")
+    step = (right - left) / max(1, n)
+    bw = step * 0.46
+    for i, v in enumerate(bar_vals[:n]):
+        bh = max(0.04, abs(y_bar(v) - y_bar(0)))
+        bx = left + i * step + (step - bw) / 2
+        by = min(y_bar(v), y_bar(0))
+        c.rect(bx, by, bw, bh, fill=colors[0], alpha=0.85)
+    xs = [left + i * step + step / 2 for i in range(len(line_vals))]
+    ys = [y_line(v) for v in line_vals]
+    for i in range(len(line_vals) - 1):
+        c.line(xs[i], ys[i], xs[i + 1], ys[i + 1], colors[1], 2.8)
+    for px_, py_ in zip(xs, ys):
+        c.ellipse(px_ - 0.07, py_ - 0.07, 0.14, 0.14, fill=colors[1])
+
+
+def _draw_hbar(c, th, box, labels, vals, unit=""):
+    x, y, w, h = box
+    mx = max([abs(v) for v in vals] or [1.0]) or 1.0
+    n = max(1, len(vals))
+    row = min(0.62, h / n)
+    bar_left = x + min(2.6, w * 0.34)
+    bar_w = w - (bar_left - x) - 0.85
+    for i, (lab, v) in enumerate(zip(labels, vals)):
+        ry = y + i * row
+        c.text(x, ry, bar_left - x - 0.12, row, lab, 12, th.text, valign="m")
+        bw = max(0.08, bar_w * (abs(v) / mx))
+        c.rect(bar_left, ry + row * 0.22, bw, row * 0.52, fill=th.accent if i == 0 else th.bar,
+               alpha=1.0 if i == 0 else 0.7, radius=0.04)
+        c.text(bar_left + bw + 0.08, ry, 0.7, row, _fmt_val(v, unit), 11, th.text, bold=True, valign="m")
+
+
+def _draw_doughnut(c, th, box, labels, vals, total="", unit=""):
+    x, y, w, h = box
+    size = min(w * 0.48, h - 0.1)
+    cx = x + size / 2 + 0.1
+    cy = y + h / 2
+    ro, ri = size / 2 - 0.05, size / 2 * 0.52
+    total_v = sum(abs(v) for v in vals) or 1.0
+    angle = -math.pi / 2
+    colors = th.accent_cycle(len(vals))
+    for i, v in enumerate(vals):
+        sweep = (abs(v) / total_v) * 2 * math.pi
+        a0, a1 = angle, angle + max(0.02, sweep)
+        outer = [(cx + ro * math.cos(a0 + (a1 - a0) * t / 14),
+                  cy + ro * math.sin(a0 + (a1 - a0) * t / 14)) for t in range(15)]
+        inner = [(cx + ri * math.cos(a1 - (a1 - a0) * t / 14),
+                  cy + ri * math.sin(a1 - (a1 - a0) * t / 14)) for t in range(15)]
+        c.polygon(outer + inner, fill=colors[i], alpha=0.92)
+        angle = a1
+    hole = ri * 1.55
+    c.ellipse(cx - hole / 2, cy - hole / 2, hole, hole, fill=th.surface)
+    c.text(cx - 0.7, cy - 0.28, 1.4, 0.32, str(total or _fmt_val(total_v, unit)), 16, th.text,
+           bold=True, align="c")
+    c.text(cx - 0.7, cy + 0.08, 1.4, 0.22, "TOTAL", 10, th.muted, align="c")
+    lx = x + size + 0.35
+    for i, (lab, v) in enumerate(zip(labels, vals)):
+        ly = y + 0.15 + i * 0.48
+        c.rect(lx, ly + 0.08, 0.18, 0.18, fill=colors[i], radius=0.03)
+        c.text(lx + 0.28, ly, w - size - 0.5, 0.22, lab, 12, th.text, bold=True)
+        c.text(lx + 0.28, ly + 0.22, w - size - 0.5, 0.2, _fmt_val(v, unit), 11, th.muted)
+
+
+def _insight_panel(c, th, box, insight, bullets=None, source=None, kicker="KEY INSIGHT"):
+    x, y, w, h = box
+    c.rect(x, y, w, h, fill=th.pale_blue, line=th.border, radius=0.14, alpha=0.92)
+    c.text(x + 0.22, y + 0.22, w - 0.44, 0.28, kicker, 11, th.accent, bold=True)
+    c.text(x + 0.22, y + 0.58, w - 0.44, min(2.4, h - 1.2), str(insight or ""), 16, th.text,
+           bold=True, line_gap=1.26)
+    if bullets:
+        c.bullets(x + 0.22, y + 2.2, w - 0.44, bullets, size=11.5, theme=th, gap=0.08)
+    if source:
+        c.text(x + 0.22, y + h - 0.42, w - 0.44, 0.28, str(source), 10, th.muted)
+
+
+def _chart_card(c, th, box):
+    x, y, w, h = box
+    c.rect(x, y, w, h, fill=th.surface, line=th.border, radius=0.14, alpha=0.8)
+
+
 def _r_chart_insight(c, th, tpl, d, box):
     x, y, w, h = box
     cw = w * 0.66
-    c.rect(x, y, cw, h - 0.1, fill=th.surface, line=th.border, radius=0.14, alpha=0.8)
-    series = d.get("series") or []
-    vals = [num(s.get("value", 0)) for s in series] or [1]
-    mx = max(vals) or 1
-    base = y + h - 0.75
-    step = (cw - 0.9) / max(1, len(vals))
-    c.line(x + 0.35, base, x + cw - 0.3, base, th.border, 1.25)       # zero baseline
-    for i, v in enumerate(vals):
-        bh = (h - 1.9) * (v / mx)
-        bx = x + 0.55 + i * step
-        c.rect(bx, base - bh, step * 0.52, bh,
-               fill=th.accent if i == len(vals) - 1 else th.bar, alpha=1.0 if i == len(vals) - 1 else 0.55)
-        if i < len(series):     # a chart without values forces the reader to guess
-            c.text(bx - 0.1, base - bh - 0.32, step * 0.72, 0.28, str(series[i].get("value", "")), 11,
-                   th.text, bold=True, align="c")
-        c.text(bx - 0.1, base + 0.08, step * 0.72, 0.3, str(series[i].get("label", "")), 10,
-               th.muted, align="c")
-    px = x + cw + 0.35
-    pw = w - cw - 0.35
-    c.rect(px, y, pw, h - 0.1, fill=th.pale_blue, line=th.border, radius=0.14, alpha=0.92)
-    c.text(px + 0.26, y + 0.3, pw - 0.52, 0.3, "KEY INSIGHT", 11, th.accent, bold=True)
-    c.text(px + 0.26, y + 0.75, pw - 0.52, 1.6, str(d.get("insight", "")), 18, th.text,
-           bold=True, line_gap=1.26)
-    c.bullets(px + 0.26, y + 2.45, pw - 0.5, d.get("bullets") or [], size=11.5, theme=th, gap=0.1)
+    _chart_card(c, th, (x, y, cw, h - 0.1))
+    draw_chart(c, th, d, (x + 0.12, y + 0.12, cw - 0.24, h - 0.34), chart_type="bar")
+    _insight_panel(c, th, (x + cw + 0.32, y, w - cw - 0.32, h - 0.1),
+                   d.get("insight"), d.get("bullets"), d.get("source"))
+
+
+def _r_line_chart(c, th, tpl, d, box):
+    x, y, w, h = box
+    cw = w * 0.66
+    _chart_card(c, th, (x, y, cw, h - 0.1))
+    draw_chart(c, th, d, (x + 0.12, y + 0.12, cw - 0.24, h - 0.34), chart_type="line")
+    px, pw = x + cw + 0.32, w - cw - 0.32
+    _insight_panel(c, th, (px, y, pw, h - 0.1), d.get("insight"), None, d.get("source"))
+    pts = d.get("points") or []
+    vals = [num(p.get("value", 0)) for p in pts]
+    labels = [str(p.get("label", "")) for p in pts]
+    if len(vals) >= 2 and vals[0]:
+        chg = (vals[-1] - vals[0]) / abs(vals[0]) * 100
+        c.text(px + 0.22, y + h - 1.35, pw - 0.44, 0.42, f"{chg:+.0f}%", 26, th.accent2, bold=True)
+        c.text(px + 0.22, y + h - 0.88, pw - 0.44, 0.24, f"{labels[0]} to {labels[-1]}", 11, th.muted)
+
+
+def _r_claim_chart(c, th, tpl, d, box):
+    x, y, w, h = box
+    lw = w * 0.38
+    c.rect(x, y, lw, h - 0.1, fill=th.pale_blue, line=th.border, radius=0.14, alpha=0.92)
+    c.text(x + 0.24, y + 0.22, lw - 0.48, 0.24, "THE CLAIM", 11, th.accent, bold=True)
+    c.text(x + 0.24, y + 0.55, lw - 0.48, 1.8, str(d.get("claim", "")), 18, th.text, bold=True, line_gap=1.24)
+    c.bullets(x + 0.24, y + 2.55, lw - 0.48, d.get("bullets") or [], size=12.5, theme=th, gap=0.1)
     if d.get("source"):
-        c.text(px + 0.26, y + h - 0.55, pw - 0.52, 0.35, str(d["source"]), 9.5, th.muted)
+        c.text(x + 0.24, y + h - 0.48, lw - 0.48, 0.28, str(d["source"]), 10, th.muted)
+    rw = w - lw - 0.28
+    _chart_card(c, th, (x + lw + 0.28, y, rw, h - 0.1))
+    chart_type = "line" if str(d.get("chart_type", "bar")).lower().startswith("line") else "bar"
+    draw_chart(c, th, d, (x + lw + 0.4, y + 0.12, rw - 0.24, h - 0.34), chart_type=chart_type)
+
+
+def _r_grouped_bar(c, th, tpl, d, box):
+    x, y, w, h = box
+    cw = w * 0.68
+    _chart_card(c, th, (x, y, cw, h - 0.1))
+    draw_chart(c, th, d, (x + 0.12, y + 0.12, cw - 0.24, h - 0.34), chart_type="grouped")
+    _insight_panel(c, th, (x + cw + 0.3, y, w - cw - 0.3, h - 0.1),
+                   d.get("insight"), None, d.get("source"))
+
+
+def _r_combo_chart(c, th, tpl, d, box):
+    x, y, w, h = box
+    cw = w * 0.68
+    _chart_card(c, th, (x, y, cw, h - 0.1))
+    draw_chart(c, th, d, (x + 0.12, y + 0.12, cw - 0.24, h - 0.34), chart_type="combo")
+    _insight_panel(c, th, (x + cw + 0.3, y, w - cw - 0.3, h - 0.1),
+                   d.get("insight"), None, d.get("source"))
+
+
+def _r_sparkline_kpis(c, th, tpl, d, box):
+    x, y, w, h = box
+    y += draw_intro(c, th, d, (x, y, w, 0.45))
+    items = d.get("items") or []
+    n = max(1, min(4, len(items)))
+    gap = 0.22
+    cw = (w - gap * (n - 1)) / n
+    for i, it in enumerate(items[:n]):
+        cx = x + i * (cw + gap)
+        c.rect(cx, y, cw, h - 0.55, fill=th.surface, line=th.border, radius=0.14, alpha=0.9)
+        c.text(cx + 0.2, y + 0.18, cw - 0.4, 0.28, str(it.get("label", "")), 12, th.muted, bold=True)
+        c.text(cx + 0.2, y + 0.5, cw - 0.4, 0.7, str(it.get("value", "")), 28, th.text, bold=True)
+        delta = str(it.get("delta", ""))
+        down = delta.startswith("-")
+        c.text(cx + 0.2, y + 1.22, cw - 0.4, 0.28, delta, 13, th.red if down else th.green, bold=True)
+        spark = {"points": [{"label": str(k), "value": num(v)} for k, v in enumerate(it.get("spark") or [])]}
+        draw_chart(c, th, spark, (cx + 0.12, y + 1.6, cw - 0.24, h - 2.35), chart_type="sparkline")
+
+
+def _r_hbar(c, th, tpl, d, box):
+    x, y, w, h = box
+    cw = w * 0.68
+    _chart_card(c, th, (x, y, cw, h - 0.1))
+    draw_chart(c, th, d, (x + 0.16, y + 0.16, cw - 0.28, h - 0.36), chart_type="hbar")
+    _insight_panel(c, th, (x + cw + 0.3, y, w - cw - 0.3, h - 0.1),
+                   d.get("insight"), None, d.get("source"))
+
+
+def _r_bullet_chart(c, th, tpl, d, box):
+    x, y, w, h = box
+    y += draw_intro(c, th, d, (x, y, w, 0.45))
+    items = d.get("items") or []
+    n = max(1, len(items))
+    unit = str(d.get("unit") or "")
+    row = min(0.95, (h - 0.5) / n)
+    for i, it in enumerate(items):
+        ry = y + i * row
+        c.text(x, ry, w * 0.28, 0.32, str(it.get("label", "")), 14, th.text, bold=True)
+        actual, target = num(it.get("actual")), num(it.get("target"))
+        mx = max(num(it.get("max"), 0), actual, target, 1.0)
+        track_x, track_w = x + w * 0.30, w * 0.52
+        c.rect(track_x, ry + 0.28, track_w, 0.28, fill=th.surface_alt, radius=0.04)
+        c.rect(track_x, ry + 0.32, max(0.08, track_w * (actual / mx)), 0.20, fill=th.accent, radius=0.03)
+        tx = track_x + track_w * (target / mx)
+        c.rect(tx - 0.03, ry + 0.22, 0.06, 0.40, fill=th.text)
+        c.text(track_x + track_w + 0.12, ry + 0.18, w * 0.16, 0.45,
+               f"{_fmt_val(actual, unit)} / {_fmt_val(target, unit)}", 12, th.body, valign="m")
+
+
+def _r_slope_chart(c, th, tpl, d, box):
+    x, y, w, h = box
+    cw = w * 0.62
+    _chart_card(c, th, (x, y, cw, h - 0.1))
+    items = d.get("items") or []
+    start_l, end_l = str(d.get("start_label", "Start")), str(d.get("end_label", "End"))
+    unit = str(d.get("unit") or "")
+    vals = [num(it.get("start")) for it in items] + [num(it.get("end")) for it in items] or [0, 1]
+    lo, hi = min(vals), max(vals)
+    if hi <= lo:
+        hi = lo + 1
+    pad = (hi - lo) * 0.12
+    lo, hi = lo - pad, hi + pad
+    left, right = x + 1.7, x + cw - 1.7
+    top, bottom = y + 0.55, y + h - 0.55
+    c.text(left - 0.6, y + 0.12, 1.2, 0.28, start_l, 12, th.muted, bold=True, align="c")
+    c.text(right - 0.6, y + 0.12, 1.2, 0.28, end_l, 12, th.muted, bold=True, align="c")
+    c.line(left, top, left, bottom, th.border, 1.0)
+    c.line(right, top, right, bottom, th.border, 1.0)
+
+    def py(v):
+        return bottom - (v - lo) / (hi - lo) * (bottom - top)
+
+    for it in items:
+        s, e = num(it.get("start")), num(it.get("end"))
+        up = e >= s
+        col = th.accent if up else th.muted
+        c.line(left, py(s), right, py(e), col, 2.2)
+        c.ellipse(left - 0.07, py(s) - 0.07, 0.14, 0.14, fill=col)
+        c.ellipse(right - 0.07, py(e) - 0.07, 0.14, 0.14, fill=col)
+        lab = str(it.get("label", ""))
+        c.text(x + 0.12, py(s) - 0.14, 1.45, 0.28, f"{lab}  {_fmt_val(s, unit)}", 11, th.body, align="r")
+        c.text(right + 0.16, py(e) - 0.14, 1.45, 0.28, f"{_fmt_val(e, unit)}  {lab}", 11, th.text)
+    _insight_panel(c, th, (x + cw + 0.28, y, w - cw - 0.28, h - 0.1),
+                   d.get("insight"), None, d.get("source"))
+
+
+def _r_doughnut(c, th, tpl, d, box):
+    x, y, w, h = box
+    cw = w * 0.62
+    _chart_card(c, th, (x, y, cw, h - 0.1))
+    segs = d.get("segments") or []
+    payload = {"series": segs, "total": d.get("total", "")}
+    draw_chart(c, th, payload, (x + 0.1, y + 0.1, cw - 0.2, h - 0.3), chart_type="doughnut")
+    _insight_panel(c, th, (x + cw + 0.28, y, w - cw - 0.28, h - 0.1),
+                   d.get("insight"), None, d.get("source"))
 
 
 def _r_financial(c, th, tpl, d, box):
@@ -1969,6 +2411,9 @@ KIND_RENDERERS = {
     "image_full": _r_image_full, "image_text": _r_image_text, "visuals": _r_visuals,
     "risk_matrix": _r_risk_matrix,
     "chart_insight": _r_chart_insight, "financial": _r_financial, "waterfall": _r_waterfall,
+    "claim_chart": _r_claim_chart, "grouped_bar": _r_grouped_bar, "combo_chart": _r_combo_chart,
+    "sparkline_kpis": _r_sparkline_kpis, "hbar": _r_hbar, "bullet_chart": _r_bullet_chart,
+    "slope_chart": _r_slope_chart, "doughnut": _r_doughnut,
     "geo": _r_geo, "table": _r_table, "progress": _r_progress, "heatmap": _r_heatmap,
     "scatter": _r_scatter, "stacked": _r_stacked, "sources": _r_sources,
     "appendix": _r_appendix, "pricing": _r_pricing,
@@ -2066,76 +2511,6 @@ def _r_venn(c, th, tpl, d, box):
     c.text(lx, ly + 0.32, lw, 0.4, str(d.get("overlap", "")), 16, th.text, bold=True)
     if d.get("overlap_note"):
         c.text(lx, ly + 0.76, lw, 0.9, str(d["overlap_note"]), 12.5, th.body, line_gap=1.3)
-
-
-def _nice_max(v):
-    if v <= 0:
-        return 1.0
-    e = 10 ** math.floor(math.log10(v))
-    for m in (1, 2, 2.5, 5, 10):
-        if v <= m * e:
-            return m * e
-    return 10 * e
-
-
-def _fmt_val(v, unit=""):
-    a = abs(v)
-    if a >= 1_000_000:
-        t = f"{v / 1_000_000:.1f}".rstrip("0").rstrip(".") + "M"
-    elif a >= 10_000:
-        t = f"{v / 1000:.1f}".rstrip("0").rstrip(".") + "k"
-    elif a >= 100 or float(v).is_integer():
-        t = f"{v:,.0f}"
-    else:
-        t = f"{v:.1f}".rstrip("0").rstrip(".")
-    return t + (unit or "")
-
-
-def _r_line_chart(c, th, tpl, d, box):
-    x, y, w, h = box
-    pts = d.get("points") or []
-    labels = [str(p.get("label", "")) for p in pts]
-    vals = [num(p.get("value", 0)) for p in pts] or [0.0]
-    unit = str(d.get("unit", "") or "")
-    cw = w * 0.66
-    c.rect(x, y, cw, h - 0.1, fill=th.surface, line=th.border, radius=0.14, alpha=0.8)
-    hi = _nice_max(max(vals)) if max(vals) > 0 else 0.0
-    lo = -_nice_max(-min(vals)) if min(vals) < 0 else 0.0
-    if hi <= lo:
-        hi = lo + 1.0
-    left, right = x + 1.05, x + cw - 0.45
-    top, bottom = y + 0.6, y + h - 0.95
-    for k in range(5):                                     # gridlines + y-axis values
-        gv = lo + (hi - lo) * k / 4.0
-        gy = bottom - (bottom - top) * k / 4.0
-        c.line(left, gy, right, gy, th.border, 0.75 if k else 1.25, alpha=0.9)
-        c.text(x + 0.15, gy - 0.12, 0.78, 0.25, _fmt_val(gv, unit if k == 4 else ""), 10, th.muted, align="r")
-    n = len(vals)
-    xs = [left + (right - left) * (i / max(1, n - 1)) for i in range(n)]
-    ys = [bottom - (v - lo) / (hi - lo) * (bottom - top) for v in vals]
-    for i in range(n - 1):
-        c.line(xs[i], ys[i], xs[i + 1], ys[i + 1], th.accent, 3.0)
-    every = 1 if n <= 8 else 2
-    peak = vals.index(max(vals))
-    for i in range(n):
-        last = i == n - 1
-        r = 0.09 if last else 0.065
-        c.ellipse(xs[i] - r, ys[i] - r, 2 * r, 2 * r, fill=th.accent2 if last else th.accent)
-        if last or i == 0 or i == peak:                    # label start, peak and end - not every point
-            c.text(xs[i] - 0.6, ys[i] - 0.36, 1.2, 0.26, _fmt_val(vals[i], unit), 11, th.text, bold=True, align="c")
-        if i % every == 0 or last:
-            c.text(xs[i] - 0.5, bottom + 0.12, 1.0, 0.26, labels[i] if i < len(labels) else "", 10, th.muted, align="c")
-    px = x + cw + 0.35
-    pw = w - cw - 0.35
-    c.rect(px, y, pw, h - 0.1, fill=th.pale_blue, line=th.border, radius=0.14, alpha=0.92)
-    c.text(px + 0.26, y + 0.3, pw - 0.52, 0.3, "KEY INSIGHT", 11, th.accent, bold=True)
-    c.text(px + 0.26, y + 0.75, pw - 0.52, 2.4, str(d.get("insight", "")), 18, th.text, bold=True, line_gap=1.26)
-    if n >= 2 and vals[0]:
-        chg = (vals[-1] - vals[0]) / abs(vals[0]) * 100
-        c.text(px + 0.26, y + h - 1.55, pw - 0.52, 0.5, f"{chg:+.0f}%", 28, th.accent2, bold=True)
-        c.text(px + 0.26, y + h - 1.0, pw - 0.52, 0.3, f"{labels[0]} to {labels[-1]}", 11, th.muted)
-    if d.get("source"):
-        c.text(px + 0.26, y + h - 0.5, pw - 0.52, 0.3, str(d["source"]), 10, th.muted)
 
 
 _STATUS_STYLE = (

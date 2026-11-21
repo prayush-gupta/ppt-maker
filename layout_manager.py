@@ -22,7 +22,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from layout_catalog import (
     ADDED_LAYOUTS, LAYOUT_LABELS, ORIGINAL_LAYOUTS, TEMPLATES, Template,
-    catalogue_for_llm, get_template, kind_spec, sample_content,
+    catalogue_for_llm, catalogue_grouped_text, get_template, kind_spec, sample_content,
 )
 from slide_layout_engine import (
     DARK_THEME, LIGHT_THEME, build_deck_pptx, render_to_png, render_to_pptx,
@@ -138,6 +138,13 @@ def gallery_items(background: Optional[str] = None, force: bool = False) -> List
 # Content helpers
 # --------------------------------------------------------------------------------------
 
+_NUM_TOKEN = re.compile(r"[+-]?\d+(?:\.\d+)?")
+
+
+def _numbers_in(text: str) -> List[float]:
+    return [float(m) for m in _NUM_TOKEN.findall(str(text or ""))]
+
+
 def clean_lines(content: str) -> List[str]:
     lines = []
     for raw in (content or "").splitlines():
@@ -175,10 +182,91 @@ def _notes_from_content(content: str) -> str:
 def coerce_content(template: Template, title: str, content: str) -> Dict[str, Any]:
     """Fit raw text into the template shape (no LLM) and keep the full text as speaker notes."""
     data = _coerce_content_core(template, title, content)
+    _overlay_chart_lines(data, template.kind, clean_lines(content))
     notes = _notes_from_content(content)
     if notes:
         data["notes"] = notes
     return data
+
+
+def _overlay_chart_lines(data: Dict[str, Any], kind: str, lines: List[str]) -> None:
+    """If the source text has labelled numbers, drop them onto chart fields."""
+    parsed = []
+    for line in lines:
+        nums = _numbers_in(line)
+        label = _NUM_TOKEN.sub(" ", line)
+        label = re.sub(r"[\s:=,|/]+", " ", label).strip()
+        parsed.append((label, nums))
+    if not parsed:
+        return
+    if kind in ("chart_insight", "claim_chart", "hbar"):
+        items = data.get("series") or []
+        for i, (lab, nums) in enumerate(parsed[:len(items)]):
+            if lab:
+                items[i]["label"] = lab[:24]
+            if nums:
+                items[i]["value"] = nums[0]
+    elif kind == "line_chart":
+        items = data.get("points") or []
+        for i, (lab, nums) in enumerate(parsed[:len(items)]):
+            if lab:
+                items[i]["label"] = lab[:12]
+            if nums:
+                items[i]["value"] = nums[0]
+    elif kind == "grouped_bar":
+        if any(lab for lab, _ in parsed):
+            data["categories"] = [(lab or f"C{i + 1}")[:10] for i, (lab, _) in enumerate(parsed[:6])]
+        for si, series in enumerate(data.get("series") or []):
+            vals = [nums[si] for _, nums in parsed if si < len(nums)]
+            if vals:
+                series["values"] = vals
+    elif kind == "combo_chart":
+        data["categories"] = [(lab or f"P{i + 1}")[:8] for i, (lab, _) in enumerate(parsed[:8])]
+        bars, line = data.get("bars") or {}, data.get("line") or {}
+        bar_vals = [nums[0] for _, nums in parsed if nums]
+        line_vals = [nums[1] for _, nums in parsed if len(nums) > 1]
+        if bar_vals:
+            bars["values"] = bar_vals
+            data["bars"] = bars
+        if line_vals:
+            line["values"] = line_vals
+            data["line"] = line
+    elif kind == "sparkline_kpis":
+        items = data.get("items") or []
+        for i, (lab, nums) in enumerate(parsed[:len(items)]):
+            if lab:
+                items[i]["label"] = lab[:20]
+            if nums:
+                items[i]["value"] = str(nums[-1])
+                if len(nums) > 1:
+                    items[i]["spark"] = nums
+    elif kind == "bullet_chart":
+        items = data.get("items") or []
+        for i, (lab, nums) in enumerate(parsed[:len(items)]):
+            if lab:
+                items[i]["label"] = lab[:20]
+            if nums:
+                items[i]["actual"] = nums[0]
+            if len(nums) > 1:
+                items[i]["target"] = nums[1]
+            if len(nums) > 2:
+                items[i]["max"] = nums[2]
+    elif kind == "slope_chart":
+        items = data.get("items") or []
+        for i, (lab, nums) in enumerate(parsed[:len(items)]):
+            if lab:
+                items[i]["label"] = lab[:16]
+            if nums:
+                items[i]["start"] = nums[0]
+            if len(nums) > 1:
+                items[i]["end"] = nums[1]
+    elif kind == "doughnut":
+        items = data.get("segments") or []
+        for i, (lab, nums) in enumerate(parsed[:len(items)]):
+            if lab:
+                items[i]["label"] = lab[:20]
+            if nums:
+                items[i]["value"] = nums[0]
 
 
 def _coerce_content_core(template: Template, title: str, content: str) -> Dict[str, Any]:
@@ -245,6 +333,15 @@ def _coerce_content_core(template: Template, title: str, content: str) -> Dict[s
                     entry[key] = line
                 elif key == "detail":
                     entry[key] = _split_heading_body(line)[1] or line
+                elif key == "values":
+                    nums = _numbers_in(line)
+                    entry[key] = nums or list(default)
+                elif key == "spark":
+                    nums = _numbers_in(line)
+                    entry[key] = nums or list(default)
+                elif key in ("actual", "target", "max", "start", "end"):
+                    nums = _numbers_in(line)
+                    entry[key] = nums[0] if nums else default
                 else:
                     entry[key] = default
             built.append(entry)
@@ -274,8 +371,15 @@ def _repair_item(entry: Dict[str, Any], proto: Dict[str, Any], index: int = 0) -
             continue
         if key == "number":
             out[key] = str(index + 1).zfill(2)
-        elif key in ("value", "price", "total"):
-            out[key] = str(default) if not strings else (str(numbers[0]) if numbers else strings[0])
+        elif key in ("value", "price", "total", "actual", "target", "max", "start", "end"):
+            if key in ("actual", "target", "max", "start", "end"):
+                out[key] = numbers[0] if numbers else default
+            else:
+                out[key] = str(default) if not strings else (str(numbers[0]) if numbers else strings[0])
+        elif key in ("values", "spark"):
+            if isinstance(out.get(key), list) and out[key]:
+                continue
+            out[key] = numbers if numbers else list(default) if isinstance(default, list) else []
         elif key in ("heading", "label", "name", "period", "role", "code", "category", "action"):
             out[key] = strings[0] if strings else str(default)
         elif key == "body":
@@ -293,6 +397,23 @@ def _repair_item(entry: Dict[str, Any], proto: Dict[str, Any], index: int = 0) -
 # out of its card; running text keeps the generous default.
 _SHORT_FIELDS = {"heading", "label", "kicker", "eyebrow", "owner", "due", "status", "number", "value",
                  "name", "role", "period", "x_label", "y_label", "unit", "overlap", "stage", "tag"}
+
+
+def _clean_seq(value: List[Any], limit: int = 12) -> List[Any]:
+    out = []
+    for item in value or []:
+        if isinstance(item, bool):
+            out.append(item)
+        elif isinstance(item, (int, float)):
+            out.append(item)
+        else:
+            nums = _numbers_in(str(item))
+            text = str(item).strip()
+            if nums and text and (text[0].isdigit() or text[0] in "+-"):
+                out.append(nums[0])
+            else:
+                out.append(" ".join(text.split()))
+    return out[:limit]
 
 
 def _field_limit(key: str) -> int:
@@ -336,7 +457,7 @@ def _coerce_from_llm(template: Template, raw: Dict[str, Any], title: str, conten
                     out = {}
                     for k, v in entry.items():
                         if isinstance(v, list):
-                            out[k] = [clean_str(x) for x in v][:6]
+                            out[k] = _clean_seq(v, 12)
                         elif isinstance(v, (int, float)):
                             out[k] = v
                         else:
@@ -353,11 +474,15 @@ def _coerce_from_llm(template: Template, raw: Dict[str, Any], title: str, conten
             data[key] = items
         elif isinstance(value, list):
             if value:
-                data[key] = [clean_str(v) for v in value][:12]
+                data[key] = _clean_seq(value, 12)
         elif isinstance(value, dict):
             if value:
-                data[key] = {k: (clean_str(v) if not isinstance(v, (int, float)) else v)
-                             for k, v in value.items()}
+                data[key] = {
+                    k: (_clean_seq(v, 12) if isinstance(v, list)
+                        else v if isinstance(v, (int, float)) and not isinstance(v, bool)
+                        else clean_str(v))
+                    for k, v in value.items()
+                }
         elif isinstance(value, (int, float)):
             data[key] = value
         else:
@@ -399,6 +524,9 @@ def flatten_content(data: Dict[str, Any]) -> str:
 # --------------------------------------------------------------------------------------
 
 def _catalogue_text() -> str:
+    grouped = catalogue_grouped_text()
+    if grouped.strip():
+        return grouped
     lines = []
     for entry in catalogue_for_llm():
         lines.append(
@@ -415,7 +543,12 @@ def recommend_layouts(ollama, model: str, deck_outline: str, slides: Sequence[Di
     from llm_helpers import extract_json, robust_chat_completion
 
     payload = [
-        {"number": i + 1, "title": s.get("title", ""), "content": s.get("content", "")}
+        {
+            "number": i + 1,
+            "title": s.get("title", ""),
+            "content": s.get("content", ""),
+            "purpose": s.get("purpose", ""),
+        }
         for i, s in enumerate(slides)
     ]
     system_prompt, user_prompt = layout_recommend_prompt(_catalogue_text(), deck_outline, payload)
@@ -447,63 +580,176 @@ def recommend_layouts(ollama, model: str, deck_outline: str, slides: Sequence[Di
                     "reason": str(entry.get("reason", ""))[:160],
                 })
             if len(picks) == len(payload):
-                return picks
+                return _enforce_deck_arc(picks, payload)
             last_error = ValueError(f"Expected {len(payload)} layout choices, received {len(picks)}")
         except Exception as exc:
             last_error = exc
         print(f"[layouts] layout recommendation attempt {attempt + 1}/2 failed: {last_error}")
 
     print(f"[layouts] layout recommendation failed, using heuristics: {last_error}")
-    return [{"number": i + 1,
-             "layout_id": default_layout_for(s.get("title", ""), s.get("content", "")),
-             "reason": "Heuristic match on the slide title"}
-            for i, s in enumerate(payload)]
+    return _enforce_deck_arc(
+        [{"number": i + 1,
+          "layout_id": default_layout_for(s.get("title", ""), s.get("content", ""), s.get("purpose", "")),
+          "reason": "Heuristic match on the slide title"}
+         for i, s in enumerate(payload)],
+        payload,
+    )
 
 
-def default_layout_for(title: str, content: str) -> str:
+def _enforce_deck_arc(picks: List[Dict[str, Any]], slides: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Light post-pass so a professional deck still opens, orients, and closes."""
+    if not picks:
+        return picks
+    n = len(picks)
+
+    def title_at(i: int) -> str:
+        if i < len(slides):
+            return f"{slides[i].get('title', '')} {slides[i].get('purpose', '')}".lower()
+        return str(picks[i].get("layout_id", "")).lower()
+
+    first = title_at(0)
+    if n >= 1 and picks[0].get("layout_id") not in {"L01", "L04"}:
+        if any(w in first for w in ("title slide", "welcome", "opening", "introducing")):
+            picks[0]["layout_id"] = "L01"
+            picks[0]["reason"] = picks[0].get("reason") or "Opening title slide"
+
+    last = title_at(n - 1)
+    if n >= 3 and picks[-1].get("layout_id") not in {"L14", "L63"}:
+        if any(w in last for w in ("thank", "question", "close", "outro", "contact us")):
+            picks[-1]["layout_id"] = "L14"
+            picks[-1]["reason"] = picks[-1].get("reason") or "Closing slide"
+
+    # Avoid three identical layouts in a row by bumping the third to L02 as a last resort.
+    for i in range(2, n):
+        a, b, c = picks[i - 2].get("layout_id"), picks[i - 1].get("layout_id"), picks[i].get("layout_id")
+        if a and a == b == c:
+            alt = default_layout_for(slides[i].get("title", "") if i < len(slides) else "",
+                                     slides[i].get("content", "") if i < len(slides) else "")
+            picks[i]["layout_id"] = alt if alt != c else "L02"
+    return picks
+
+
+def default_layout_for(title: str, content: str, purpose: str = "") -> str:
     """Heuristic layout choice, used when the model is unavailable."""
-    text = f"{title} {content}".lower()
+    text = f"{purpose} {title} {content}".lower()
     t = (title or "").lower()
+    job = (purpose or "").lower()
 
     def has(*words):
         return any(w in text for w in words)
 
-    if has("agenda", "contents", "roadmap of the talk", "what we will cover"):
+    purpose_map = {
+        "opening": "L01", "title": "L01", "agenda": "L15", "exec summary": "L65",
+        "executive summary": "L65", "context": "L12", "evidence": "L05",
+        "comparison": "L08", "process": "L10", "framework": "L11",
+        "recommendation": "L35", "risk": "L24", "roadmap": "L23",
+        "people": "L13", "takeaways": "L62", "next steps": "L68", "close": "L14",
+        "chart": "L69", "proof": "L69",
+    }
+    for key, lid in purpose_map.items():
+        if key in job:
+            return lid
+
+    if has("agenda", "contents", "what we will cover", "today's path"):
         return "L15"
     if has("executive summary", "exec summary", "at a glance", "tl;dr", "in one slide"):
         return "L65"
     if has("action plan", "next steps", "action items", "owners and dates", "who does what"):
         return "L68"
-    if has("thank", "questions", "contact"):
+    if has("thank", "questions?", "contact"):
         return "L14"
     if has("venn", "overlap", "intersection", "sweet spot"):
         return "L66"
-    if has("agenda item") or t in ("introduction", "overview", "welcome"):
+    if t in ("introduction", "overview", "welcome") or has("title slide"):
         return "L01"
-    if has("timeline", "milestone", "roadmap", "history of", "phases"):
+    if has("section divider", "part two", "chapter"):
+        return "L45"
+    if has("timeline", "milestone", "history of"):
         return "L06"
-    if has("compare", "versus", " vs ", "pros and cons", "before and after", "trade-off"):
+    if has("roadmap", "swimlane", "quarters", "h1 ", "h2 "):
+        return "L23"
+    if has("before and after", "before / after", "transformation"):
+        return "L25"
+    if has("plan vs", "plan versus", "vs actual", "versus actual", "grouped bar"):
+        return "L70"
+    if has("against target", "vs target", "bullet chart"):
+        return "L74"
+    if has("compare", "versus", " vs ", "pros and cons", "trade-off"):
         return "L08"
-    if has("swot", "strengths", "weaknesses", "opportunities", "threats"):
+    if has("pricing", "tiers", "packages"):
+        return "L49"
+    if has("feature matrix", "capability matrix", "we vs"):
+        return "L46"
+    if has("swot"):
         return "L30"
-    if has("quote", "testimonial", "customer said", "said"):
+    if has("risk", "impact matrix", "likelihood"):
+        return "L24"
+    if has("raci"):
+        return "L60"
+    if has("quote", "testimonial"):
         return "L09"
-    if has("trend", "over time", "year over year", "yoy", "growth rate", "forecast"):
+    if has("combo chart", "volume and conversion", "bars and a line"):
+        return "L71"
+    if has("sparkline", "operating pulse"):
+        return "L72"
+    if has("horizontal bar", "ranking bar", "where the pipeline"):
+        return "L73"
+    if has("against target", "vs target", "bullet chart"):
+        return "L74"
+    if has("slope chart", "gained share", "before and after numbers"):
+        return "L75"
+    if has("doughnut", "pie chart"):
+        return "L76"
+    if has("proof chart", "claim and chart", "the claim"):
+        return "L69"
+    if has("trend", "over time", "year over year", "yoy", "forecast"):
         return "L67"
-    if has("kpi", "metric", "scorecard", "how many", "number of users"):
+    if has("waterfall", "bridge", "from-to"):
+        return "L32"
+    if has("funnel", "conversion"):
+        return "L19"
+    if has("share of", "mix of", "composition", "split of"):
+        return "L56"
+    if has("arr", "revenue", "margin", "budget", "financial"):
+        return "L42"
+    if has("one number", "hero metric", "north star"):
+        return "L48"
+    if has("kpi", "metric", "scorecard"):
         return "L31"
-    if has("process", "workflow", "steps", "how to", "pipeline"):
+    if has("how to", "numbered steps", "procedure"):
+        return "L47"
+    if has("process", "workflow", "pipeline", "stages"):
         return "L10"
     if has("architecture", "technical", "components", "integration"):
         return "L29"
-    if has("table", "breakdown by", "detail per"):
+    if has("ecosystem", "partners", "hub"):
+        return "L22"
+    if has("platform", "layered", "stack"):
+        return "L36"
+    if has("persona", "customer segment"):
+        return "L51"
+    if has("bios", "org chart", "the team"):
+        return "L13"
+    if has("table", "breakdown by"):
         return "L07"
-    if has("three", "pillars", "3 ", "features", "benefits"):
+    if has("pillars", "three features", "benefits"):
         return "L03"
-    if has("takeaway", "key points", "summary", "in summary"):
+    if has("takeaway", "key points", "in summary"):
         return "L62"
-    if has("section", "part "):
-        return "L45"
+    if has("problem", "solution", "outcome"):
+        return "L35"
+    if has("mission", "vision", "values"):
+        return "L50"
+    if has("kanban", "work in flight"):
+        return "L57"
+    if has("retrospective", "keep stop start"):
+        return "L58"
+    if has("calendar", "key dates"):
+        return "L59"
+    if has("faq", "myth"):
+        return "L40"
+    if has("case study", "proof point"):
+        return "L26"
     return "L02"
 
 
