@@ -1,6 +1,6 @@
 # Deckmaker — Local-First AI Presentation Maker
 
-[Browse the slide gallery](https://prayush-gupta.github.io/ppt-maker/) · [Download 76 editable templates](https://raw.githubusercontent.com/prayush-gupta/ppt-maker/main/layout_templates/presentation_layout_templates.pptx) · [All projects](https://prayush-gupta.github.io/)
+[Browse the slide gallery](https://prayush-gupta.github.io/ppt-maker/) · [Download the 64-slide PowerPoint](https://raw.githubusercontent.com/prayush-gupta/ppt-maker/main/layout_templates/presentation_layout_templates.pptx) · [All projects](https://prayush-gupta.github.io/)
 
 ![Example chart and insight slide](docs/layout-18.png)
 
