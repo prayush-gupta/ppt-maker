@@ -1,5 +1,9 @@
 # Deckmaker — Local-First AI Presentation Maker
 
+[Browse the slide gallery](https://prayush-gupta.github.io/ppt-maker/) · [Download 76 editable templates](https://raw.githubusercontent.com/prayush-gupta/ppt-maker/main/layout_templates/presentation_layout_templates.pptx) · [All projects](https://prayush-gupta.github.io/)
+
+![Example chart and insight slide](docs/layout-18.png)
+
 Deckmaker is an open-source AI presentation maker that helps you create PowerPoint presentations using locally run AI models. It brings together Ollama for language-model workflows, ComfyUI for image generation, and Python-based slide rendering to turn ideas into editable presentation decks.
 Unlike hosted presentation services, Deckmaker is designed to give you more control over your models, generation workflow, and files on your own machine.
 
@@ -230,22 +234,9 @@ python setup_environment.py --no-launch
 - **Disk space / interrupted model download:** free disk space and rerun the launcher. Partial model files use the `.part` suffix and may resume.
 - **Use an existing ComfyUI install:** set `COMFYUI_DIR` to the directory containing `main.py`; rerun `python setup_environment.py --skip-ollama` as appropriate. The installer still creates/uses a `.venv` inside that ComfyUI directory unless one is already present.
 
-## Publish this project to GitHub
+## Sample presentation brief
 
-1. Create an empty repository on GitHub.
-2. Extract this project so `README.md`, `app.py`, `setup_environment.py`, `start_windows.bat`, and `start.sh` are at the repository root.
-3. In the project folder, run:
-
-   ```bash
-   git init
-   git add .
-   git commit -m "Prepare AI Presentation Studio for first-run setup"
-   git branch -M main
-   git remote add origin https://github.com/YOUR-USERNAME/YOUR-REPOSITORY.git
-   git push -u origin main
-   ```
-
-4. Confirm `.env`, `.venv`, `runtime/`, model weights, and generated presentations are not tracked. The included `.gitignore` excludes them.
+Create a quarterly operations review for team leads. Open with one decision, give three performance indicators with units, compare two plans, and end with dated milestones. Try layouts L01, L05, L08 and L06 in the [template catalogue](layout_templates/layout_template_catalogue.md).
 
 ## Upstream components and model licenses
 
